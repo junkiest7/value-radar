@@ -7,7 +7,7 @@ export const config = {
   theOddsApiKey: (process.env.THE_ODDS_API_KEY ?? '').trim(),
   iddaaLiveEnabled: (process.env.IDDAA_LIVE_ENABLED ?? 'true').toLowerCase() === 'true',
   oddsCacheTtlMs: Number(process.env.ODDS_CACHE_TTL_SEC ?? 300) * 1000,
-  defaultMinEdgePct: 5,
+  defaultMinEdgePct: 0,
 };
 
 export const TARGET_LEAGUES: LeagueInfo[] = [

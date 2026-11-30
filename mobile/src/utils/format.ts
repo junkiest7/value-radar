@@ -1,4 +1,4 @@
-import { COLORS } from '@/theme/colors';
+import { DARK_COLORS, type ThemeColors } from '@/theme/colors';
 import type { ReferenceMode, ValueTier } from '@/types/shared';
 
 export function formatOdds(odds: number | null | undefined): string {
@@ -37,7 +37,10 @@ export function formatRelativeSync(iso: string): string {
   }
 }
 
-export function getTierVisual(tier: ValueTier): {
+export function getTierVisual(
+  tier: ValueTier,
+  colors: ThemeColors = DARK_COLORS
+): {
   label: string;
   bg: string;
   border: string;
@@ -48,41 +51,41 @@ export function getTierVisual(tier: ValueTier): {
     case 'EXTREME':
       return {
         label: 'SÜPER DEĞER',
-        bg: COLORS.goldDim,
-        border: COLORS.goldBorder,
-        text: COLORS.gold,
+        bg: colors.goldDim,
+        border: colors.goldBorder,
+        text: colors.gold,
         icon: '🔥',
       };
     case 'HIGH':
       return {
         label: 'YÜKSEK DEĞER',
-        bg: COLORS.emeraldDim,
-        border: COLORS.emeraldBorder,
-        text: COLORS.emerald,
+        bg: colors.emeraldDim,
+        border: colors.emeraldBorder,
+        text: colors.emerald,
         icon: '💎',
       };
     case 'GOOD':
       return {
         label: 'DEĞERLİ',
-        bg: COLORS.cyanDim,
-        border: 'rgba(56, 189, 248, 0.35)',
-        text: COLORS.cyan,
+        bg: colors.cyanDim,
+        border: `${colors.cyan}55`,
+        text: colors.cyan,
         icon: '⚡',
       };
     case 'MARGINAL':
       return {
-        label: 'SINIRDA',
-        bg: 'rgba(148, 163, 184, 0.12)',
-        border: 'rgba(148, 163, 184, 0.25)',
-        text: COLORS.textSecondary,
-        icon: '•',
+        label: 'DEĞERLİ',
+        bg: colors.emeraldDim,
+        border: colors.emeraldBorder,
+        text: colors.emerald,
+        icon: '✓',
       };
     default:
       return {
         label: 'DEĞER YOK',
-        bg: COLORS.coralDim,
-        border: 'rgba(255, 90, 95, 0.28)',
-        text: COLORS.coral,
+        bg: colors.coralDim,
+        border: `${colors.coral}45`,
+        text: colors.coral,
         icon: '−',
       };
   }

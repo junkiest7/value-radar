@@ -704,44 +704,6 @@ const MATCH_SEEDS: MatchSeed[] = [
       { kind: 'h2h_home', europeAvg: 1.76, iddaaOdds: 1.62 },
     ],
   },
-
-  // ================= DÜN (offsetDays: -1) =================
-  {
-    id: 'sl-eyp-kas',
-    offsetDays: -1,
-    hhmm: '20:00',
-    leagueCode: 'super_lig',
-    homeTeam: 'Eyüpspor',
-    awayTeam: 'Kasımpaşa',
-    homeShort: 'EYP',
-    awayShort: 'KAS',
-    status: 'FT',
-    score: { home: 2, away: 1 },
-    iddaaMatchCode: '1002',
-    offers: [
-      { kind: 'btts_yes', europeAvg: 1.64, oppositeAvg: 2.20, iddaaOdds: 1.82 },
-      { kind: 'totals_over', line: 2.5, europeAvg: 1.76, oppositeAvg: 2.04, iddaaOdds: 1.92 },
-      { kind: 'h2h_home', europeAvg: 2.10, iddaaOdds: 1.94 },
-    ],
-  },
-  {
-    id: 'seriea-juv-nap',
-    offsetDays: -1,
-    hhmm: '22:45',
-    leagueCode: 'serie_a',
-    homeTeam: 'Juventus',
-    awayTeam: 'Napoli',
-    homeShort: 'JUV',
-    awayShort: 'NAP',
-    status: 'FT',
-    score: { home: 1, away: 1 },
-    iddaaMatchCode: '4005',
-    offers: [
-      { kind: 'player_sot', playerName: 'Dušan Vlahović', line: 1.5, europeAvg: 2.15, iddaaOdds: 2.55 },
-      { kind: 'totals_under', line: 2.5, europeAvg: 1.72, oppositeAvg: 2.10, iddaaOdds: 1.86 },
-      { kind: 'h2h_draw', europeAvg: 3.15, iddaaOdds: 3.38 },
-    ],
-  },
 ];
 
 export function getDemoMatchBundles(): RawMatchBundle[] {
@@ -770,14 +732,12 @@ export function getAvailableDateKeys(): { date: string; label: string; shortLabe
   const trWeekdays = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
   const trMonths = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 
-  return [-1, 0, 1, 2].map((offset) => {
+  return [0, 1, 2].map((offset) => {
     const date = getIstanbulDateKey(offset);
     const d = new Date(`${date}T12:00:00+03:00`);
     const shortLabel = `${d.getDate()} ${trMonths[d.getMonth()]}`;
     const label =
-      offset === -1
-        ? 'Dün'
-        : offset === 0
+      offset === 0
         ? 'Bugün'
         : offset === 1
         ? 'Yarın'

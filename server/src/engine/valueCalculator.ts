@@ -130,18 +130,24 @@ export function calculateValueMetrics(params: {
   const edgeVsEuropeMinPct = round2(((params.iddaaOdds / europeMinOdds) - 1) * 100);
 
   let activeValuePct: number;
+  let refOdds: number;
   if (params.reference === 'sharp') {
     activeValuePct = edgeVsSharpPct ?? evPct;
+    refOdds = sharpOdds ?? fairOdds;
   } else if (params.reference === 'europeMin') {
     activeValuePct = edgeVsEuropeMinPct;
+    refOdds = europeMinOdds;
   } else {
-    // Varsayilan: Avrupa ortalamasina gore deger farki (kullanicinin "Avrupa 1.40, Iddaa 2.00" sezgisini dogrudan yansitir)
+    // Varsayilan: Avrupa ortalamasina gore deger farki
     activeValuePct = edgeVsEuropeAvgPct;
+    refOdds = europeAvgOdds;
   }
 
   const kellyQuarterPct = computeQuarterKellyPct(params.iddaaOdds, fairProbability);
   const tier = classifyValueTier(activeValuePct);
-  const isValue = activeValuePct >= params.minEdgePct && params.iddaaOdds > europeAvgOdds;
+  const meetsThreshold =
+    params.minEdgePct > 0 ? activeValuePct >= params.minEdgePct : activeValuePct > 0;
+  const isValue = meetsThreshold && params.iddaaOdds > refOdds;
 
   return {
     europeAvgOdds,

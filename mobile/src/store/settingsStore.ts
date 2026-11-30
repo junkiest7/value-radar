@@ -5,6 +5,8 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { ReferenceMode } from '@/types/shared';
 
+export type ThemeMode = 'dark' | 'light';
+
 export function detectDefaultApiUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL;
   if (envUrl && envUrl.trim().length > 0) {
@@ -39,35 +41,24 @@ export function detectDefaultApiUrl(): string {
 }
 
 interface SettingsState {
-  minEdgePct: number;
   reference: ReferenceMode;
-  bankrollTry: number;
-  customApiUrl: string;
-  setMinEdgePct: (v: number) => void;
+  themeMode: ThemeMode;
   setReference: (r: ReferenceMode) => void;
-  setBankrollTry: (amount: number) => void;
-  setCustomApiUrl: (url: string) => void;
+  setThemeMode: (mode: ThemeMode) => void;
   getEffectiveApiUrl: () => string;
 }
 
 export const useSettingsStore = create<SettingsState>()(
   persist(
-    (set, get) => ({
-      minEdgePct: 5,
+    (set) => ({
       reference: 'europeAvg',
-      bankrollTry: 10000,
-      customApiUrl: '',
-      setMinEdgePct: (minEdgePct) => set({ minEdgePct }),
+      themeMode: 'dark',
       setReference: (reference) => set({ reference }),
-      setBankrollTry: (bankrollTry) => set({ bankrollTry: Math.max(100, bankrollTry) }),
-      setCustomApiUrl: (customApiUrl) => set({ customApiUrl: customApiUrl.trim().replace(/\/+$/, '') }),
-      getEffectiveApiUrl: () => {
-        const custom = get().customApiUrl;
-        return custom.length > 0 ? custom : detectDefaultApiUrl();
-      },
+      setThemeMode: (themeMode) => set({ themeMode }),
+      getEffectiveApiUrl: () => detectDefaultApiUrl(),
     }),
     {
-      name: 'value-radar-settings-v1',
+      name: 'value-radar-settings-v2',
       storage: createJSONStorage(() => AsyncStorage),
     }
   )

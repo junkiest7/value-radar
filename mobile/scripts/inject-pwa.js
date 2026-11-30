@@ -19,11 +19,28 @@ if (!html.includes('rel="manifest"')) {
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
     <style id="value-radar-pwa-style">
-      html, body, #root {
+      html, body {
         background-color: #070B14;
         color: #F3F6FC;
+        height: 100%;
+        height: 100dvh;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
         overscroll-behavior-y: none;
         -webkit-tap-highlight-color: transparent;
+      }
+      #root {
+        display: flex;
+        flex: 1;
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        padding-left: env(safe-area-inset-left, 0px);
+        padding-right: env(safe-area-inset-right, 0px);
+        box-sizing: border-box;
       }
       @media (min-width: 768px) {
         body {
@@ -32,7 +49,6 @@ if (!html.includes('rel="manifest"')) {
           background: radial-gradient(circle at top, #0E172A 0%, #05080F 70%);
         }
         #root {
-          width: 100%;
           max-width: 480px;
           box-shadow: 0 0 60px rgba(0, 0, 0, 0.72);
           border-left: 1px solid #1F2B42;
@@ -64,4 +80,4 @@ if (!html.includes("serviceWorker.register('/sw.js')")) {
 }
 
 fs.writeFileSync(indexPath, html, 'utf8');
-console.log('[inject-pwa] injected iOS PWA tags & Service Worker into dist-web/index.html');
+console.log('[inject-pwa] injected iOS PWA safe-area styles, meta tags & Service Worker into dist-web/index.html');

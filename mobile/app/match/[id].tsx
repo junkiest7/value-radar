@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -17,7 +17,7 @@ import { fetchMatchDetail } from '@/api/client';
 import { ErrorState } from '@/components/ErrorState';
 import { ValueOpportunityCard } from '@/components/ValueOpportunityCard';
 import { useSettingsStore } from '@/store/settingsStore';
-import { CATEGORY_META, COLORS } from '@/theme/colors';
+import { getCategoryMeta, type ThemeColors, useThemeColors } from '@/theme/colors';
 import type { MarketCategory } from '@/types/shared';
 import { formatKickoffTime, formatSignedPct, getReferenceLabel } from '@/utils/format';
 
@@ -30,27 +30,21 @@ const CATEGORIES: (MarketCategory | 'all')[] = [
   'handicap',
 ];
 
-const THRESHOLDS = [3, 5, 10, 15, 20];
-
 export default function MatchDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const defaultMinEdge = useSettingsStore((s) => s.minEdgePct);
   const reference = useSettingsStore((s) => s.reference);
-  const apiUrl = useSettingsStore((s) => s.customApiUrl);
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const categoryMeta = useMemo(() => getCategoryMeta(colors), [colors]);
 
   const [category, setCategory] = useState<MarketCategory | 'all'>('all');
-  const [minEdge, setMinEdge] = useState<number>(defaultMinEdge);
   const [showAll, setShowAll] = useState<boolean>(false);
 
-  useEffect(() => {
-    setMinEdge(defaultMinEdge);
-  }, [defaultMinEdge]);
-
   const { data, isLoading, isRefetching, error, refetch } = useQuery({
-    queryKey: ['match', id, category, minEdge, reference, showAll, apiUrl],
+    queryKey: ['match', id, category, reference, showAll],
     queryFn: () =>
       fetchMatchDetail(String(id), {
-        minEdge,
+        minEdge: 0,
         category,
         reference,
         showAll,
@@ -70,13 +64,15 @@ export default function MatchDetailScreen() {
 
       {isLoading && !data ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={COLORS.emerald} />
+          <ActivityIndicator size="large" color={colors.emerald} />
           <Text style={styles.loadingText}>İddaa ve Avrupa oranları karşılaştırılıyor...</Text>
         </View>
       ) : error && !data ? (
         <ErrorState
           message={error instanceof Error ? error.message : 'Maç detayları alınamadı'}
-          onRetry={() => refetch()}
+          onRetry={() => {
+            void refetch();
+          }}
         />
       ) : match ? (
         <ScrollView
@@ -88,7 +84,7 @@ export default function MatchDetailScreen() {
               onRefresh={() => {
                 void refetch();
               }}
-              tintColor={COLORS.emerald}
+              tintColor={colors.emerald}
             />
           }
         >
@@ -155,7 +151,7 @@ export default function MatchDetailScreen() {
               </View>
               <View style={styles.heroStatDivider} />
               <View style={styles.heroStatItem}>
-                <Text style={[styles.heroStatVal, { color: COLORS.gold }]}>
+                <Text style={[styles.heroStatVal, { color: colors.gold }]}>
                   {match.topValuePct ? formatSignedPct(match.topValuePct) : '-'}
                 </Text>
                 <Text style={styles.heroStatLbl}>En Yüksek Fark</Text>
@@ -175,7 +171,7 @@ export default function MatchDetailScreen() {
                 {showAll ? 'Tüm Eşleşen Oranlar Gösteriliyor' : 'Sadece Değerli Oranlar'}
               </Text>
               <Text style={styles.toggleSub}>
-                Referans: {getReferenceLabel(reference)} · Eşik: +%{minEdge}
+                Referans: {getReferenceLabel(reference)} · Avrupa&apos;dan yüksek tüm oranlar
               </Text>
             </View>
             <Switch
@@ -184,8 +180,8 @@ export default function MatchDetailScreen() {
                 Haptics.selectionAsync().catch(() => {});
                 setShowAll(!onlyVal);
               }}
-              trackColor={{ false: COLORS.border, true: COLORS.emerald }}
-              thumbColor={COLORS.textPrimary}
+              trackColor={{ false: colors.border, true: colors.emerald }}
+              thumbColor={colors.isDark ? colors.textPrimary : '#FFFFFF'}
             />
           </View>
 
@@ -198,7 +194,7 @@ export default function MatchDetailScreen() {
           >
             {CATEGORIES.map((cat) => {
               const active = category === cat;
-              const meta = CATEGORY_META[cat];
+              const meta = categoryMeta[cat];
               const count =
                 cat === 'all'
                   ? showAll
@@ -223,43 +219,14 @@ export default function MatchDetailScreen() {
             })}
           </ScrollView>
 
-          {/* Min Edge Filtreleri */}
-          {!showAll && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.strip}
-              contentContainerStyle={styles.stripInner}
-            >
-              {THRESHOLDS.map((th) => {
-                const active = minEdge === th;
-                return (
-                  <Pressable
-                    key={th}
-                    onPress={() => {
-                      Haptics.selectionAsync().catch(() => {});
-                      setMinEdge(th);
-                    }}
-                    style={[styles.edgeChip, active && styles.edgeChipActive]}
-                  >
-                    <Text style={[styles.edgeChipText, active && styles.edgeChipTextActive]}>
-                      En az +%{th}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-
           {/* Oran Kartlari */}
           <View style={styles.cardsWrap}>
             {data.opportunities.length === 0 ? (
               <View style={styles.emptyBox}>
-                <Ionicons name="filter-outline" size={30} color={COLORS.textMuted} />
-                <Text style={styles.emptyTitle}>Bu filtrede değerli oran yok</Text>
+                <Ionicons name="filter-outline" size={30} color={colors.textMuted} />
+                <Text style={styles.emptyTitle}>Bu kategoride değerli oran yok</Text>
                 <Text style={styles.emptySub}>
-                  Minimum +% eşiğini düşürebilir veya üstteki anahtarla Avrupa&apos;dan düşük
-                  kalan tüm oranları da inceleyebilirsiniz.
+                  Farklı bir kategori seçebilir veya üstteki anahtarla tüm oranları inceleyebilirsiniz.
                 </Text>
               </View>
             ) : (
@@ -274,232 +241,212 @@ export default function MatchDetailScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  scroll: {
-    flex: 1,
-  },
-  content: {
-    padding: 12,
-    paddingBottom: 32,
-  },
-  heroCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-    marginBottom: 12,
-  },
-  heroLeagueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  heroLeague: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  heroCode: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  heroTeamsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  teamCol: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-  },
-  badgeCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeLetters: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  heroTeamName: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  scoreCol: {
-    alignItems: 'center',
-    paddingHorizontal: 8,
-  },
-  heroScore: {
-    color: COLORS.textPrimary,
-    fontSize: 24,
-    fontWeight: '900',
-    fontVariant: ['tabular-nums'],
-  },
-  heroStatus: {
-    color: COLORS.coral,
-    fontSize: 10,
-    fontWeight: '800',
-    marginTop: 2,
-  },
-  heroTime: {
-    color: COLORS.emerald,
-    fontSize: 20,
-    fontWeight: '900',
-    fontVariant: ['tabular-nums'],
-  },
-  heroDate: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  heroStatsBar: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: 12,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  heroStatItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  heroStatVal: {
-    color: COLORS.emerald,
-    fontSize: 16,
-    fontWeight: '900',
-    fontVariant: ['tabular-nums'],
-  },
-  heroStatLbl: {
-    color: COLORS.textMuted,
-    fontSize: 10,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  heroStatDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: COLORS.border,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 10,
-  },
-  toggleTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  toggleSub: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  strip: {
-    flexGrow: 0,
-    marginBottom: 8,
-  },
-  stripInner: {
-    gap: 6,
-  },
-  catChip: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  catChipActive: {
-    backgroundColor: COLORS.emerald,
-    borderColor: COLORS.emerald,
-  },
-  catChipText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  catChipTextActive: {
-    color: COLORS.bg,
-    fontWeight: '800',
-  },
-  edgeChip: {
-    backgroundColor: COLORS.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  edgeChipActive: {
-    borderColor: COLORS.gold,
-    backgroundColor: COLORS.goldDim,
-  },
-  edgeChipText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  edgeChipTextActive: {
-    color: COLORS.gold,
-    fontWeight: '800',
-  },
-  cardsWrap: {
-    marginTop: 4,
-  },
-  emptyBox: {
-    alignItems: 'center',
-    paddingVertical: 40,
-    paddingHorizontal: 20,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  emptyTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 15,
-    fontWeight: '800',
-    marginTop: 10,
-  },
-  emptySub: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    textAlign: 'center',
-    marginTop: 4,
-    lineHeight: 18,
-  },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  loadingText: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.bg,
+    },
+    scroll: {
+      flex: 1,
+    },
+    content: {
+      padding: 12,
+      paddingBottom: 32,
+    },
+    heroCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 14,
+      marginBottom: 12,
+    },
+    heroLeagueRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 14,
+    },
+    heroLeague: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    heroCode: {
+      color: colors.textMuted,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    heroTeamsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 14,
+    },
+    teamCol: {
+      flex: 1,
+      alignItems: 'center',
+      gap: 6,
+    },
+    badgeCircle: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    badgeLetters: {
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '900',
+    },
+    heroTeamName: {
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '800',
+      textAlign: 'center',
+    },
+    scoreCol: {
+      alignItems: 'center',
+      paddingHorizontal: 8,
+    },
+    heroScore: {
+      color: colors.textPrimary,
+      fontSize: 24,
+      fontWeight: '900',
+      fontVariant: ['tabular-nums'],
+    },
+    heroStatus: {
+      color: colors.coral,
+      fontSize: 10,
+      fontWeight: '800',
+      marginTop: 2,
+    },
+    heroTime: {
+      color: colors.emerald,
+      fontSize: 20,
+      fontWeight: '900',
+      fontVariant: ['tabular-nums'],
+    },
+    heroDate: {
+      color: colors.textMuted,
+      fontSize: 11,
+      marginTop: 2,
+    },
+    heroStatsBar: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 12,
+      paddingVertical: 10,
+      alignItems: 'center',
+    },
+    heroStatItem: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    heroStatVal: {
+      color: colors.emerald,
+      fontSize: 16,
+      fontWeight: '900',
+      fontVariant: ['tabular-nums'],
+    },
+    heroStatLbl: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '600',
+      marginTop: 2,
+    },
+    heroStatDivider: {
+      width: 1,
+      height: 24,
+      backgroundColor: colors.border,
+    },
+    toggleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: 10,
+    },
+    toggleTitle: {
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    toggleSub: {
+      color: colors.textMuted,
+      fontSize: 11,
+      marginTop: 2,
+    },
+    strip: {
+      flexGrow: 0,
+      marginBottom: 8,
+    },
+    stripInner: {
+      gap: 6,
+    },
+    catChip: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 999,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+    },
+    catChipActive: {
+      backgroundColor: colors.emerald,
+      borderColor: colors.emerald,
+    },
+    catChipText: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    catChipTextActive: {
+      color: colors.onAccent,
+      fontWeight: '800',
+    },
+    cardsWrap: {
+      marginTop: 4,
+    },
+    emptyBox: {
+      alignItems: 'center',
+      paddingVertical: 40,
+      paddingHorizontal: 20,
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    emptyTitle: {
+      color: colors.textPrimary,
+      fontSize: 15,
+      fontWeight: '800',
+      marginTop: 10,
+    },
+    emptySub: {
+      color: colors.textSecondary,
+      fontSize: 12,
+      textAlign: 'center',
+      marginTop: 4,
+      lineHeight: 18,
+    },
+    center: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10,
+    },
+    loadingText: {
+      color: colors.textSecondary,
+      fontSize: 13,
+    },
+  });

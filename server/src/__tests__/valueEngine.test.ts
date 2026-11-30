@@ -187,20 +187,36 @@ describe('RadarService (Fikstür, Maç Detayı, Value Radar)', () => {
     expect(osimhen!.valuePct).toBeGreaterThan(40);
   });
 
-  it('Fikstür yanıtı 9 hedef ligi destekler ve liglere göre gruplar', async () => {
+  it('Fikstür yanıtı 9 hedef ligi destekler, liglere göre gruplar ve takvimde Dün olmaz', async () => {
     const fixtures = await getFixtures({
-      minEdge: 5,
+      minEdge: 0,
       reference: 'europeAvg',
     });
 
     expect(fixtures.groups.length).toBeGreaterThan(0);
     expect(fixtures.sourceStatus.leagues).toHaveLength(9);
     expect(fixtures.totalValueOpportunities).toBeGreaterThan(0);
+    expect(fixtures.availableDates.some((d) => d.label === 'Dün')).toBe(false);
+    expect(fixtures.availableDates[0].label).toBe('Bugün');
+  });
+
+  it('minEdge=0 iken Avrupa oranından küçük bir farkla bile yüksek olan oranlar değerli sayılır', () => {
+    const now = new Date().toISOString();
+    const metrics = calculateValueMetrics({
+      iddaaOdds: 1.82,
+      bookmakers: [
+        { bookmakerKey: 'bet365', bookmakerName: 'Bet365', isSharp: false, odds: 1.8, updatedAt: now },
+      ],
+      reference: 'europeAvg',
+      minEdgePct: 0,
+    });
+    expect(metrics.isValue).toBe(true);
+    expect(metrics.activeValuePct).toBeCloseTo(1.11, 1);
   });
 
   it('Value Radar günün en değerli oranlarını büyükten küçüğe sıralar', async () => {
     const radar = await getValueRadar({
-      minEdge: 5,
+      minEdge: 0,
       reference: 'europeAvg',
       sort: 'edge',
     });

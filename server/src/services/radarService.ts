@@ -401,19 +401,26 @@ export async function getFixtures(params: {
 }): Promise<FixturesResponse> {
   const { bundles, sourceStatus } = await loadMergedBundles();
   const baseDates = getAvailableDateKeys();
-  const todayKey = baseDates[1].date;
+  const todayKey = baseDates[0].date;
 
-  const evaluatedAll = bundles.map((b) => ({
-    bundle: b,
-    opps: evaluateBundleOpportunities(b, params.reference, params.minEdge),
-  }));
+  const evaluatedAll = bundles
+    .filter((b) => b.dateKey >= todayKey)
+    .map((b) => ({
+      bundle: b,
+      opps: evaluateBundleOpportunities(b, params.reference, params.minEdge),
+    }));
 
-  // Dinamik tarih seridi: bugun + gercekten mac olan tum gunler (en fazla 7 gun)
+  // Dinamik tarih seridi: bugun + gercekten mac olan yaklasan gunler (dun/gecmis gunler yok)
   const dateSet = new Set<string>(baseDates.map((d) => d.date));
-  for (const b of bundles) {
-    dateSet.add(b.dateKey);
+  for (const { bundle } of evaluatedAll) {
+    if (bundle.dateKey >= todayKey) {
+      dateSet.add(bundle.dateKey);
+    }
   }
-  const sortedDates = Array.from(dateSet).sort().slice(0, 7);
+  const sortedDates = Array.from(dateSet)
+    .filter((d) => d >= todayKey)
+    .sort()
+    .slice(0, 7);
 
   const availableDates = sortedDates.map((dateKey) => {
     const ofDate = evaluatedAll.filter((item) => item.bundle.dateKey === dateKey);
@@ -428,7 +435,7 @@ export async function getFixtures(params: {
   });
 
   // Kullanici tarih belirtmediyse: bugunde mac varsa bugunu, yoksa mac olan ilk yaklasan gunu sec
-  let selectedDate = params.date;
+  let selectedDate = params.date && params.date >= todayKey ? params.date : undefined;
   if (!selectedDate) {
     const todayHasMatches = availableDates.some((d) => d.date === todayKey && d.matchCount > 0);
     if (todayHasMatches) {
@@ -570,7 +577,7 @@ export async function getValueRadar(params: {
 }): Promise<RadarResponse> {
   const { bundles, sourceStatus } = await loadMergedBundles();
   const baseDates = getAvailableDateKeys();
-  const todayKey = baseDates[1].date;
+  const todayKey = baseDates[0].date;
 
   // Bugun seciliyse ama canli bultende bugun mac yoksa tum yaklasan bulteni tara
   let selectedDate = params.date;
@@ -581,6 +588,7 @@ export async function getValueRadar(params: {
 
   const opportunities: ValueOpportunity[] = [];
   for (const bundle of bundles) {
+    if (bundle.dateKey < todayKey) continue;
     if (selectedDate !== 'all' && bundle.dateKey !== selectedDate) continue;
     if (params.league && params.league !== 'all' && bundle.leagueCode !== params.league) continue;
 

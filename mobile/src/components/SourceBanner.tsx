@@ -1,5 +1,6 @@
+import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { COLORS } from '@/theme/colors';
+import { type ThemeColors, useThemeColors } from '@/theme/colors';
 import type { DataSourceStatus } from '@/types/shared';
 
 interface Props {
@@ -7,16 +8,21 @@ interface Props {
 }
 
 export function SourceBanner({ status }: Props) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   if (!status) return null;
 
   const isLive = status.mode === 'live';
   const isHybrid = status.mode === 'hybrid';
-  const dotColor = isLive ? COLORS.emerald : isHybrid ? COLORS.cyan : COLORS.gold;
+  const dotColor = isLive ? colors.emerald : isHybrid ? colors.cyan : colors.gold;
   const label = isLive
     ? 'Canlı İddaa + Avrupa'
     : isHybrid
-    ? 'Hibrit Canlı Mod'
-    : 'Demo Simülasyon Modu · API Anahtarı Hazır';
+    ? status.iddaa.status === 'live'
+      ? 'İddaa Canlı · Avrupa Demo'
+      : 'Avrupa Canlı · İddaa Sim.'
+    : 'Demo Modu · Canlı API Hazır';
 
   return (
     <View style={styles.banner}>
@@ -32,32 +38,33 @@ export function SourceBanner({ status }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceSubtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.border,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    gap: 7,
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  text: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
-    flex: 1,
-  },
-  quota: {
-    color: COLORS.emerald,
-    fontSize: 11,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    banner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceSubtle,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      gap: 7,
+    },
+    dot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+    },
+    text: {
+      color: colors.textSecondary,
+      fontSize: 11,
+      fontWeight: '600',
+      flex: 1,
+    },
+    quota: {
+      color: colors.emerald,
+      fontSize: 11,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+  });
