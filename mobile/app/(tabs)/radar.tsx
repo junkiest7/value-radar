@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -42,6 +42,10 @@ export default function RadarScreen() {
   const [league, setLeague] = useState<LeagueCode | 'all'>('all');
   const [minEdge, setMinEdge] = useState<number>(defaultMinEdge);
   const [sort, setSort] = useState<'edge' | 'odds' | 'kickoff'>('edge');
+
+  useEffect(() => {
+    setMinEdge(defaultMinEdge);
+  }, [defaultMinEdge]);
 
   const { data, isLoading, isRefetching, error, refetch } = useQuery({
     queryKey: ['radar', dateScope, league, category, minEdge, reference, sort, apiUrl],

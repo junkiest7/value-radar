@@ -65,7 +65,9 @@ export function ValueOpportunityCard({
             {item.matchStatus === 'LIVE' ? (
               <View style={styles.liveChip}>
                 <View style={styles.liveDot} />
-                <Text style={styles.liveChipText}>{item.minute ?? 1}&apos;</Text>
+                <Text style={styles.liveChipText}>
+                  {item.minute !== undefined ? `${item.minute}'` : 'CANLI'}
+                </Text>
               </View>
             ) : (
               <Text style={styles.kickoffText}>{formatKickoffTime(item.kickoffAt)}</Text>

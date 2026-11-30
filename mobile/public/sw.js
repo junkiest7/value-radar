@@ -1,4 +1,4 @@
-const CACHE_NAME = 'value-radar-pwa-v1';
+const CACHE_NAME = 'value-radar-pwa-v2';
 const APP_SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {

@@ -235,9 +235,12 @@ function ingestMarket(
     meta: Omit<NonNullable<ReturnType<typeof map.get>>, 'bookmakers'>,
     odd: BookmakerOdd
   ) => {
+    if (!Number.isFinite(odd.odds) || odd.odds <= 1.01) return;
     const existing = map.get(canonicalKey);
     if (existing) {
-      existing.bookmakers.push(odd);
+      if (!existing.bookmakers.some((b) => b.bookmakerKey === odd.bookmakerKey)) {
+        existing.bookmakers.push(odd);
+      }
     } else {
       map.set(canonicalKey, { ...meta, bookmakers: [odd] });
     }
@@ -245,11 +248,15 @@ function ingestMarket(
 
   if (market.key === 'h2h') {
     for (const out of market.outcomes) {
-      const sel = teamsMatch(out.name, homeTeam)
-        ? 'home'
-        : teamsMatch(out.name, awayTeam)
-        ? 'away'
-        : 'draw';
+      const sel =
+        out.name.toLowerCase() === 'draw'
+          ? 'draw'
+          : teamsMatch(out.name, homeTeam)
+          ? 'home'
+          : teamsMatch(out.name, awayTeam)
+          ? 'away'
+          : null;
+      if (!sel) continue;
       const labelTr =
         sel === 'home'
           ? `${homeTeam} Kazanır (MS 1)`
@@ -265,6 +272,37 @@ function ingestMarket(
           marketLabelTr: 'Maç Sonucu',
           selectionLabelTr: labelTr,
           europeMarketLabel: `1X2 · ${out.name}`,
+        },
+        { bookmakerKey, bookmakerName, isSharp, odds: out.price, updatedAt }
+      );
+    }
+    return;
+  }
+
+  if (market.key === 'double_chance') {
+    for (const out of market.outcomes) {
+      const lower = out.name.toLowerCase();
+      let sel: '1x' | '12' | 'x2' | null = null;
+      let labelTr = '';
+      if (lower.includes('home/draw') || lower === '1x') {
+        sel = '1x';
+        labelTr = `${homeTeam} veya Beraberlik (1X)`;
+      } else if (lower.includes('home/away') || lower === '12') {
+        sel = '12';
+        labelTr = `${homeTeam} veya ${awayTeam} (12)`;
+      } else if (lower.includes('draw/away') || lower === 'x2') {
+        sel = 'x2';
+        labelTr = `Beraberlik veya ${awayTeam} (X2)`;
+      }
+      if (!sel) continue;
+      pushBook(
+        buildCanonicalMarketKey({ marketType: 'double_chance', selection: sel }),
+        {
+          category: 'main',
+          marketKey: 'double_chance',
+          marketLabelTr: 'Çifte Şans',
+          selectionLabelTr: labelTr,
+          europeMarketLabel: `Double Chance · ${out.name}`,
         },
         { bookmakerKey, bookmakerName, isSharp, odds: out.price, updatedAt }
       );

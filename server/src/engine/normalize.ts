@@ -112,7 +112,11 @@ export function normalizePlayerName(name: string): string {
 export function diceSimilarity(a: string, b: string): number {
   if (!a || !b) return 0;
   if (a === b) return 1;
-  if (a.includes(b) || b.includes(a)) return 0.9;
+  const shorter = Math.min(a.length, b.length);
+  const longer = Math.max(a.length, b.length);
+  if ((a.includes(b) || b.includes(a)) && shorter / longer >= 0.72) {
+    return 0.9;
+  }
 
   const bigrams = (s: string) => {
     const set = new Map<string, number>();
@@ -136,8 +140,39 @@ export function diceSimilarity(a: string, b: string): number {
 export function teamsMatch(teamA: string, teamB: string): boolean {
   const na = normalizeTeamName(teamA);
   const nb = normalizeTeamName(teamB);
+  if (!na || !nb) return false;
   if (na === nb) return true;
-  return diceSimilarity(na, nb) >= 0.78;
+  // Farkli takimlari yanlis eslestirmemek icin (orn. Manchester City vs Manchester United)
+  const tokA = na.split(' ');
+  const tokB = nb.split(' ');
+  if (tokA.length > 1 && tokB.length > 1 && tokA[0] === tokB[0] && tokA[1] !== tokB[1]) {
+    return false;
+  }
+  return diceSimilarity(na, nb) >= 0.84;
+}
+
+/**
+ * Iddaa oyuncu secim metnini ayristirir:
+ *  - "Victor Osimhen 2+" -> { playerName: "Victor Osimhen", milestone: 2, line: 1.5 }
+ *  - "Yunus Akgun"       -> { playerName: "Yunus Akgun", milestone: undefined, line: undefined }
+ */
+export function parseIddaaPlayerSelection(raw: string): {
+  playerName: string;
+  milestone?: number;
+  line?: number;
+} {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(.*?)\s+(\d+)\+$/);
+  if (match) {
+    const playerName = match[1].trim();
+    const milestone = Number(match[2]);
+    return {
+      playerName,
+      milestone,
+      line: milestoneToOverLine(milestone),
+    };
+  }
+  return { playerName: trimmed };
 }
 
 export function playersMatch(playerA: string, playerB: string): boolean {

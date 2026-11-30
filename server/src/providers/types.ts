@@ -29,6 +29,7 @@ export interface RawMatchBundle {
   status: MatchStatus;
   minute?: number;
   score?: { home: number; away: number };
+  iddaaEventId?: string;
   iddaaMatchCode?: string;
   dataMode: 'live' | 'hybrid' | 'demo';
   offers: RawMarketOffer[];

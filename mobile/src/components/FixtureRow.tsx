@@ -28,7 +28,9 @@ export function FixtureRow({ match, onPress }: Props) {
       <View style={styles.timeCol}>
         {isLive ? (
           <View style={styles.liveBadge}>
-            <Text style={styles.liveText}>{match.minute ?? 1}&apos;</Text>
+            <Text style={styles.liveText}>
+              {match.minute !== undefined ? `${match.minute}'` : 'CANLI'}
+            </Text>
           </View>
         ) : isFinished ? (
           <Text style={styles.ftText}>MS</Text>

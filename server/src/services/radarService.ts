@@ -5,9 +5,17 @@ import {
   fetchEuropeEventDeepMarkets,
   fetchEuropeLiveEvents,
 } from '../providers/europeOddsProvider.js';
-import { fetchIddaaLiveEvents } from '../providers/iddaaProvider.js';
+import {
+  fetchIddaaEventDetailMarkets,
+  fetchIddaaLiveEvents,
+} from '../providers/iddaaProvider.js';
 import { getAvailableDateKeys, getDemoMatchBundles } from '../providers/mockDataProvider.js';
-import type { EuropeLiveEvent, IddaaLiveEvent, RawMarketOffer, RawMatchBundle } from '../providers/types.js';
+import type {
+  EuropeLiveEvent,
+  IddaaLiveEvent,
+  RawMarketOffer,
+  RawMatchBundle,
+} from '../providers/types.js';
 import type {
   DataSourceStatus,
   FixtureLeagueGroup,
@@ -20,6 +28,8 @@ import type {
   ReferenceMode,
   ValueOpportunity,
 } from '../types/shared.js';
+
+const MAX_KICKOFF_DIFF_MS = 18 * 60 * 60 * 1000;
 
 function toIstanbulDateKey(iso: string): string {
   try {
@@ -34,6 +44,33 @@ function toIstanbulDateKey(iso: string): string {
   }
 }
 
+function formatDateTabMeta(dateKey: string, todayKey: string): {
+  date: string;
+  label: string;
+  shortLabel: string;
+} {
+  const trWeekdays = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
+  const trMonths = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+  const d = new Date(`${dateKey}T12:00:00+03:00`);
+  const today = new Date(`${todayKey}T12:00:00+03:00`);
+  const diffDays = Math.round((d.getTime() - today.getTime()) / 86_400_000);
+
+  const label =
+    diffDays === -1
+      ? 'Dün'
+      : diffDays === 0
+      ? 'Bugün'
+      : diffDays === 1
+      ? 'Yarın'
+      : trWeekdays[d.getDay()];
+
+  return {
+    date: dateKey,
+    label,
+    shortLabel: `${d.getDate()} ${trMonths[d.getMonth()]}`,
+  };
+}
+
 function makeShortCode(teamName: string): string {
   const words = teamName
     .replace(/[^A-Za-zÇĞİÖŞÜçğıöşü\s]/g, '')
@@ -45,12 +82,66 @@ function makeShortCode(teamName: string): string {
   return teamName.slice(0, 3).toUpperCase();
 }
 
+function findMatchingIddaaEvent(
+  homeTeam: string,
+  awayTeam: string,
+  kickoffAt: string,
+  iddaaEvents: IddaaLiveEvent[],
+  requireTimeWindow: boolean
+): IddaaLiveEvent | undefined {
+  const targetMs = new Date(kickoffAt).getTime();
+  return iddaaEvents.find((ev) => {
+    if (!teamsMatch(ev.homeTeam, homeTeam) || !teamsMatch(ev.awayTeam, awayTeam)) {
+      return false;
+    }
+    if (!requireTimeWindow) return true;
+    const evMs = new Date(ev.kickoffAt).getTime();
+    return Math.abs(evMs - targetMs) <= MAX_KICKOFF_DIFF_MS;
+  });
+}
+
+function mergeMarketsIntoOffers(
+  euOffersMap: EuropeLiveEvent['offersByCanonicalKey'],
+  iddaaMarkets: IddaaLiveEvent['markets'],
+  iddaaCode?: string
+): RawMarketOffer[] {
+  const iddaaByKey = new Map(iddaaMarkets.map((m) => [m.canonicalKey, m]));
+  const offers: RawMarketOffer[] = [];
+  const now = new Date().toISOString();
+
+  for (const [canonicalKey, euOffer] of euOffersMap.entries()) {
+    const liveIddaa = iddaaByKey.get(canonicalKey);
+    if (!liveIddaa || liveIddaa.odds <= 1.01 || euOffer.bookmakers.length === 0) continue;
+
+    offers.push({
+      canonicalKey,
+      category: euOffer.category,
+      marketKey: euOffer.marketKey,
+      marketLabelTr: liveIddaa.marketLabelTr || euOffer.marketLabelTr,
+      selectionLabelTr: liveIddaa.selectionLabelTr || euOffer.selectionLabelTr,
+      europeMarketLabel: euOffer.europeMarketLabel,
+      playerName: euOffer.playerName,
+      line: euOffer.line,
+      iddaaOdds: liveIddaa.odds,
+      iddaaCode,
+      ruleNote: liveIddaa.ruleNote ?? euOffer.ruleNote,
+      bookmakers: euOffer.bookmakers,
+      dataMode: 'live',
+      updatedAt: now,
+    });
+  }
+
+  return offers;
+}
+
 /**
  * Canlı Avrupa + Canlı İddaa verilerini eşleştirir.
- * Eğer canlı kaynaklardan biri veya ikisi erişilemezse akıllı hibrit/demo katmanına düşer.
+ * Canlı kaynaklardan biri veya ikisi erişilemezse akıllı hibrit/demo katmanına düşer.
  */
 async function loadMergedBundles(): Promise<{
   bundles: RawMatchBundle[];
+  europeEvents: EuropeLiveEvent[];
+  iddaaEvents: IddaaLiveEvent[];
   sourceStatus: DataSourceStatus;
 }> {
   const [iddaaRes, europeRes] = await Promise.all([
@@ -87,24 +178,35 @@ async function loadMergedBundles(): Promise<{
   };
 
   if (!hasLiveEurope) {
-    // Canli Avrupa yoksa demo veriyle (eger canli iddaa varsa eslesen maclarda canli iddaa oranlarini ustune yazarak) calis
+    // Canli Avrupa yoksa demo veriyle calis; canli iddaa varsa yalnizca kesin eslesen maclarin
+    // ayni canonicalKey oranlarini (h2h, totals, btts) uzerine yaz — ancak sahte/eski maclarla karistirma
     if (hasLiveIddaa) {
       const hybridBundles = demoBundles.map((bundle) =>
         overlayIddaaOntoBundle(bundle, iddaaRes.events)
       );
-      return { bundles: hybridBundles, sourceStatus };
+      return {
+        bundles: hybridBundles,
+        europeEvents: [],
+        iddaaEvents: iddaaRes.events,
+        sourceStatus,
+      };
     }
-    return { bundles: demoBundles, sourceStatus };
+    return {
+      bundles: demoBundles,
+      europeEvents: [],
+      iddaaEvents: [],
+      sourceStatus,
+    };
   }
 
-  // Canlı The Odds API maçlarını İddaa canlı bülten (veya yoksa demo/sentetik İddaa) ile birleştir
-  const liveBundles: RawMatchBundle[] = europeRes.events.map((euEv) =>
-    buildBundleFromEuropeEvent(euEv, iddaaRes.events)
-  );
+  const liveBundles: RawMatchBundle[] = europeRes.events
+    .map((euEv) => buildBundleFromEuropeEvent(euEv, iddaaRes.events))
+    .filter((b) => b.offers.length > 0 || !hasLiveIddaa);
 
-  // Eğer canlı listede bugün için çok az maç varsa (ör. milli ara) kullanıcıya boş ekran göstermemek için demo maçları eklemiyoruz; sadece canlıları döndürürüz
   return {
     bundles: liveBundles.length > 0 ? liveBundles : demoBundles,
+    europeEvents: europeRes.events,
+    iddaaEvents: iddaaRes.events,
     sourceStatus,
   };
 }
@@ -113,8 +215,12 @@ function overlayIddaaOntoBundle(
   bundle: RawMatchBundle,
   iddaaEvents: IddaaLiveEvent[]
 ): RawMatchBundle {
-  const matched = iddaaEvents.find(
-    (ev) => teamsMatch(ev.homeTeam, bundle.homeTeam) && teamsMatch(ev.awayTeam, bundle.awayTeam)
+  const matched = findMatchingIddaaEvent(
+    bundle.homeTeam,
+    bundle.awayTeam,
+    bundle.kickoffAt,
+    iddaaEvents,
+    true
   );
   if (!matched) return bundle;
 
@@ -122,7 +228,7 @@ function overlayIddaaOntoBundle(
   let patchedAny = false;
   const offers = bundle.offers.map((o) => {
     const liveM = byKey.get(o.canonicalKey);
-    if (!liveM) return o;
+    if (!liveM || liveM.odds <= 1.01) return o;
     patchedAny = true;
     return {
       ...o,
@@ -134,6 +240,7 @@ function overlayIddaaOntoBundle(
 
   return {
     ...bundle,
+    iddaaEventId: matched.eventId,
     iddaaMatchCode: matched.code || bundle.iddaaMatchCode,
     dataMode: patchedAny ? 'hybrid' : bundle.dataMode,
     offers,
@@ -144,34 +251,16 @@ function buildBundleFromEuropeEvent(
   euEv: EuropeLiveEvent,
   iddaaEvents: IddaaLiveEvent[]
 ): RawMatchBundle {
-  const matchedIddaa = iddaaEvents.find(
-    (ev) => teamsMatch(ev.homeTeam, euEv.homeTeam) && teamsMatch(ev.awayTeam, euEv.awayTeam)
+  const matchedIddaa = findMatchingIddaaEvent(
+    euEv.homeTeam,
+    euEv.awayTeam,
+    euEv.kickoffAt,
+    iddaaEvents,
+    true
   );
-  const iddaaByKey = new Map((matchedIddaa?.markets ?? []).map((m) => [m.canonicalKey, m]));
-  const offers: RawMarketOffer[] = [];
-  const now = new Date().toISOString();
-
-  for (const [canonicalKey, euOffer] of euEv.offersByCanonicalKey.entries()) {
-    const liveIddaa = iddaaByKey.get(canonicalKey);
-    if (!liveIddaa) continue;
-
-    offers.push({
-      canonicalKey,
-      category: euOffer.category,
-      marketKey: euOffer.marketKey,
-      marketLabelTr: liveIddaa.marketLabelTr || euOffer.marketLabelTr,
-      selectionLabelTr: liveIddaa.selectionLabelTr || euOffer.selectionLabelTr,
-      europeMarketLabel: euOffer.europeMarketLabel,
-      playerName: euOffer.playerName,
-      line: euOffer.line,
-      iddaaOdds: liveIddaa.odds,
-      iddaaCode: matchedIddaa?.code,
-      ruleNote: liveIddaa.ruleNote ?? euOffer.ruleNote,
-      bookmakers: euOffer.bookmakers,
-      dataMode: 'live',
-      updatedAt: now,
-    });
-  }
+  const offers = matchedIddaa
+    ? mergeMarketsIntoOffers(euEv.offersByCanonicalKey, matchedIddaa.markets, matchedIddaa.code)
+    : [];
 
   return {
     id: euEv.id,
@@ -182,7 +271,9 @@ function buildBundleFromEuropeEvent(
     awayShort: makeShortCode(euEv.awayTeam),
     kickoffAt: euEv.kickoffAt,
     dateKey: toIstanbulDateKey(euEv.kickoffAt),
+    // Sadece gercekten baslamis (ev.s === 1 && kickoffMs <= now) maclar LIVE olur
     status: matchedIddaa?.isLive ? 'LIVE' : 'NS',
+    iddaaEventId: matchedIddaa?.eventId,
     iddaaMatchCode: matchedIddaa?.code,
     dataMode: matchedIddaa ? 'live' : 'hybrid',
     offers,
@@ -310,18 +401,24 @@ export async function getFixtures(params: {
 }): Promise<FixturesResponse> {
   const { bundles, sourceStatus } = await loadMergedBundles();
   const baseDates = getAvailableDateKeys();
-  const selectedDate = params.date || baseDates[1].date; // Bugün
+  const todayKey = baseDates[1].date;
 
-  // Her tarih için maç ve fırsat sayılarını hesapla
   const evaluatedAll = bundles.map((b) => ({
     bundle: b,
     opps: evaluateBundleOpportunities(b, params.reference, params.minEdge),
   }));
 
-  const availableDates = baseDates.map((d) => {
-    const ofDate = evaluatedAll.filter((item) => item.bundle.dateKey === d.date);
+  // Dinamik tarih seridi: bugun + gercekten mac olan tum gunler (en fazla 7 gun)
+  const dateSet = new Set<string>(baseDates.map((d) => d.date));
+  for (const b of bundles) {
+    dateSet.add(b.dateKey);
+  }
+  const sortedDates = Array.from(dateSet).sort().slice(0, 7);
+
+  const availableDates = sortedDates.map((dateKey) => {
+    const ofDate = evaluatedAll.filter((item) => item.bundle.dateKey === dateKey);
     return {
-      ...d,
+      ...formatDateTabMeta(dateKey, todayKey),
       matchCount: ofDate.length,
       valueCount: ofDate.reduce(
         (sum, item) => sum + item.opps.filter((o) => o.isValue).length,
@@ -329,6 +426,18 @@ export async function getFixtures(params: {
       ),
     };
   });
+
+  // Kullanici tarih belirtmediyse: bugunde mac varsa bugunu, yoksa mac olan ilk yaklasan gunu sec
+  let selectedDate = params.date;
+  if (!selectedDate) {
+    const todayHasMatches = availableDates.some((d) => d.date === todayKey && d.matchCount > 0);
+    if (todayHasMatches) {
+      selectedDate = todayKey;
+    } else {
+      const firstUpcoming = availableDates.find((d) => d.date >= todayKey && d.matchCount > 0);
+      selectedDate = firstUpcoming?.date ?? todayKey;
+    }
+  }
 
   const q = params.search ? normalizeText(params.search) : '';
   const filtered = evaluatedAll.filter(({ bundle, opps }) => {
@@ -385,14 +494,35 @@ export async function getMatchDetail(params: {
   reference: ReferenceMode;
   showAll: boolean;
 }): Promise<MatchDetailResponse | null> {
-  const { bundles, sourceStatus } = await loadMergedBundles();
-  const bundle = bundles.find((b) => b.id === params.matchId);
-  if (!bundle) return null;
+  const { bundles, europeEvents, sourceStatus } = await loadMergedBundles();
+  const baseBundle = bundles.find((b) => b.id === params.matchId);
+  if (!baseBundle) return null;
 
-  // Eğer canlı Avrupa modundaysak maç detayında on-demand player props/yan market çekmeyi dene
-  if (sourceStatus.europe.status === 'live') {
+  let bundle = baseBundle;
+
+  // Canli moddaysak hem iddaa.com 100+ market detayini hem de Avrupa ek/oyuncu marketlerini cekip birlestir
+  if (sourceStatus.europe.status === 'live' && bundle.iddaaEventId) {
     const league = LEAGUE_BY_CODE[bundle.leagueCode];
-    await fetchEuropeEventDeepMarkets(bundle.leagueCode, bundle.id, league.supportsFreePlayerProps);
+    const [deepEu, deepIddaa] = await Promise.all([
+      fetchEuropeEventDeepMarkets(bundle.leagueCode, bundle.id, league.supportsFreePlayerProps),
+      fetchIddaaEventDetailMarkets(bundle.iddaaEventId, bundle.homeTeam, bundle.awayTeam),
+    ]);
+
+    const baseEu = europeEvents.find((e) => e.id === bundle.id);
+    if (deepIddaa.length > 0 && (baseEu || deepEu)) {
+      const mergedEuMap: EuropeLiveEvent['offersByCanonicalKey'] = new Map();
+      if (baseEu) {
+        for (const [k, v] of baseEu.offersByCanonicalKey.entries()) mergedEuMap.set(k, v);
+      }
+      if (deepEu) {
+        for (const [k, v] of deepEu.offersByCanonicalKey.entries()) mergedEuMap.set(k, v);
+      }
+
+      const deepOffers = mergeMarketsIntoOffers(mergedEuMap, deepIddaa, bundle.iddaaMatchCode);
+      if (deepOffers.length > bundle.offers.length) {
+        bundle = { ...bundle, offers: deepOffers };
+      }
+    }
   }
 
   const allEvaluated = evaluateBundleOpportunities(bundle, params.reference, params.minEdge).sort(
@@ -440,7 +570,14 @@ export async function getValueRadar(params: {
 }): Promise<RadarResponse> {
   const { bundles, sourceStatus } = await loadMergedBundles();
   const baseDates = getAvailableDateKeys();
-  const selectedDate = params.date || baseDates[1].date;
+  const todayKey = baseDates[1].date;
+
+  // Bugun seciliyse ama canli bultende bugun mac yoksa tum yaklasan bulteni tara
+  let selectedDate = params.date;
+  if (!selectedDate) {
+    const hasToday = bundles.some((b) => b.dateKey === todayKey);
+    selectedDate = hasToday ? todayKey : 'all';
+  }
 
   const opportunities: ValueOpportunity[] = [];
   for (const bundle of bundles) {

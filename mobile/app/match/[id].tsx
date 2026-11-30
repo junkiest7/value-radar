@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -41,6 +41,10 @@ export default function MatchDetailScreen() {
   const [category, setCategory] = useState<MarketCategory | 'all'>('all');
   const [minEdge, setMinEdge] = useState<number>(defaultMinEdge);
   const [showAll, setShowAll] = useState<boolean>(false);
+
+  useEffect(() => {
+    setMinEdge(defaultMinEdge);
+  }, [defaultMinEdge]);
 
   const { data, isLoading, isRefetching, error, refetch } = useQuery({
     queryKey: ['match', id, category, minEdge, reference, showAll, apiUrl],
@@ -116,12 +120,18 @@ export default function MatchDetailScreen() {
                       {match.score.home} – {match.score.away}
                     </Text>
                     <Text style={styles.heroStatus}>
-                      {match.status === 'LIVE' ? `${match.minute ?? 1}' CANLI` : 'MAÇ SONU'}
+                      {match.status === 'LIVE'
+                        ? match.minute !== undefined
+                          ? `${match.minute}' CANLI`
+                          : 'CANLI'
+                        : 'MAÇ SONU'}
                     </Text>
                   </>
                 ) : (
                   <>
-                    <Text style={styles.heroTime}>{formatKickoffTime(match.kickoffAt)}</Text>
+                    <Text style={styles.heroTime}>
+                      {match.status === 'LIVE' ? 'CANLI' : formatKickoffTime(match.kickoffAt)}
+                    </Text>
                     <Text style={styles.heroDate}>{match.dateKey}</Text>
                   </>
                 )}

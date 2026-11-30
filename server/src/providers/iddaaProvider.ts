@@ -1,5 +1,10 @@
 import { config } from '../config.js';
-import { buildCanonicalMarketKey } from '../engine/normalize.js';
+import {
+  buildCanonicalMarketKey,
+  formatPlayerPropLabelTr,
+  normalizeText,
+  parseIddaaPlayerSelection,
+} from '../engine/normalize.js';
 import type { IddaaLiveEvent } from './types.js';
 
 interface IddaaCache {
@@ -9,11 +14,20 @@ interface IddaaCache {
   note?: string;
 }
 
+const HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) ValueRadar/1.0',
+  Origin: 'https://www.iddaa.com',
+  Referer: 'https://www.iddaa.com/',
+};
+
 let cache: IddaaCache | null = null;
+const detailCache = new Map<string, { markets: IddaaLiveEvent['markets']; fetchedAt: number }>();
 
 /**
- * iddaa.com merkezi bulten JSON beslemesine baglanmayi dener.
- * Cloudflare / yurtdisi IP kisiti veya ag hatasi durumunda temizce fallback durumuna gecer.
+ * iddaa.com merkezi bulten JSON beslemesine (mac oncesi type=0) baglanir.
+ * Not: `ev.il` alani "canli bahise acik mi" demektir; macin gercekten canli olmasi
+ * `ev.s === 1` (status === 1) ile belirlenir. `type=0` bulteni baslamamis maclardir.
  */
 export async function fetchIddaaLiveEvents(): Promise<{
   events: IddaaLiveEvent[];
@@ -38,22 +52,13 @@ export async function fetchIddaaLiveEvents(): Promise<{
   }
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-
     const res = await fetch(
       'https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0',
       {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) ValueRadar/1.0',
-          Origin: 'https://www.iddaa.com',
-          Referer: 'https://www.iddaa.com/',
-        },
-        signal: controller.signal,
+        headers: HEADERS,
+        signal: AbortSignal.timeout(6000),
       }
     );
-    clearTimeout(timer);
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
@@ -100,75 +105,180 @@ export async function fetchIddaaLiveEvents(): Promise<{
   }
 }
 
-function parseIddaaEvent(ev: Record<string, unknown>): IddaaLiveEvent | null {
+/**
+ * Tekil mac detayindaki tum marketleri (100+ market: oyuncu sut, isabetli sut, gol,
+ * asist, kart, korner, tum alt/ust cizgileri) on-demand ceker.
+ */
+export async function fetchIddaaEventDetailMarkets(
+  eventId: string,
+  homeTeam: string,
+  awayTeam: string
+): Promise<IddaaLiveEvent['markets']> {
+  if (!config.iddaaLiveEnabled || !eventId) return [];
+
+  const cached = detailCache.get(eventId);
+  if (cached && Date.now() - cached.fetchedAt < config.oddsCacheTtlMs) {
+    return cached.markets;
+  }
+
+  try {
+    const res = await fetch(
+      `https://sportsbookv2.iddaa.com/sportsbook/event/${encodeURIComponent(eventId)}`,
+      {
+        headers: HEADERS,
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+    if (!res.ok) return [];
+
+    const payload = (await res.json()) as {
+      data?: { m?: Array<Record<string, unknown>> };
+    };
+    const rawMarkets = payload?.data?.m ?? [];
+    if (!Array.isArray(rawMarkets) || rawMarkets.length === 0) return [];
+
+    const parsed = parseIddaaMarkets(rawMarkets, homeTeam, awayTeam);
+    detailCache.set(eventId, { markets: parsed, fetchedAt: Date.now() });
+    return parsed;
+  } catch {
+    return [];
+  }
+}
+
+export function parseIddaaEvent(ev: Record<string, unknown>): IddaaLiveEvent | null {
   const homeTeam = String(ev.hn ?? ev.homeTeam ?? '').trim();
   const awayTeam = String(ev.an ?? ev.awayTeam ?? '').trim();
   const eventId = String(ev.i ?? ev.id ?? '');
   if (!homeTeam || !awayTeam || !eventId) return null;
 
-  const epochSec = Number(ev.d ?? ev.date ?? 0);
-  const kickoffAt =
-    epochSec > 1_000_000_000
-      ? new Date(epochSec * 1000).toISOString()
-      : new Date().toISOString();
+  // Sadece futbol (sid === 1)
+  if (ev.sid !== undefined && Number(ev.sid) !== 1) return null;
 
-  const markets: IddaaLiveEvent['markets'] = [];
+  const epochSec = Number(ev.d ?? ev.date ?? 0);
+  const kickoffMs = epochSec > 1_000_000_000 ? epochSec * 1000 : Date.now();
+  const kickoffAt = new Date(kickoffMs).toISOString();
+
+  // Gercek canlilik: ev.s === 1 (baslamis) ve baslama saati gecmis olmalidir.
+  // NOT: ev.il yalnizca "canliya acilacak mi" bayragidir, macin basladigi anlamina gelmez!
+  const eventStatus = Number(ev.s ?? 0);
+  const isLive = eventStatus === 1 && kickoffMs <= Date.now();
+
   const rawMarkets = Array.isArray(ev.m) ? (ev.m as Array<Record<string, unknown>>) : [];
+  const markets = parseIddaaMarkets(rawMarkets, homeTeam, awayTeam);
+
+  return {
+    eventId,
+    code: String(ev.c ?? eventId.slice(-4)),
+    homeTeam,
+    awayTeam,
+    kickoffAt,
+    isLive,
+    markets,
+  };
+}
+
+/**
+ * iddaa.com sportsbookv2 gercek (t, st) market sozlugune gore kesin ayristirma:
+ *  - t=1, st=1   : Mac Sonucu (1-0-2)
+ *  - t=2, st=101 : Mac Toplam Gol Alt/Ust (sov: 0.5 / 1.5 / 2.5 / 3.5 / 4.5)
+ *  - t=2, st=89  : Karsilikli Gol (Var / Yok)
+ *  - t=2, st=92  : Cifte Sans (1 ve 0, 1 ve 2, 0 ve 2)
+ *  - t=2, st=48  : Toplam Korner Sayisi Alt/Ust
+ *  - t=2, st=658 : Toplam Kart Sayisi Alt/Ust
+ *  - t=2, st=12  : Oyuncu Gol Atar
+ *  - t=2, st=799 : Oyuncu Kaleyi Bulan Sut Ceker (Isabetli Sut)
+ *  - t=2, st=852 : Oyuncu Sut Ceker (Toplam Sut)
+ *  - t=2, st=797 : Oyuncu Asist Yapar
+ *  - t=2, st=794 : Oyuncu Kart Gorur
+ */
+export function parseIddaaMarkets(
+  rawMarkets: Array<Record<string, unknown>>,
+  homeTeam: string,
+  awayTeam: string
+): IddaaLiveEvent['markets'] {
+  const byCanonical = new Map<string, IddaaLiveEvent['markets'][number]>();
+
+  const put = (item: IddaaLiveEvent['markets'][number]) => {
+    if (!Number.isFinite(item.odds) || item.odds <= 1.01) return;
+    if (!byCanonical.has(item.canonicalKey)) {
+      byCanonical.set(item.canonicalKey, item);
+    }
+  };
 
   for (const m of rawMarkets) {
-    const marketTypeId = Number(m.t ?? 0);
-    const sov = m.sov !== undefined ? Number(m.sov) : undefined;
+    // Sadece acik/aktif marketler (m.s === 1)
+    if (m.s !== undefined && Number(m.s) !== 1) continue;
+
+    const t = Number(m.t ?? 0);
+    const st = Number(m.st ?? 0);
+    const sovNum = m.sov !== undefined && m.sov !== null ? Number(String(m.sov).replace(',', '.')) : undefined;
     const outcomes = Array.isArray(m.o) ? (m.o as Array<Record<string, unknown>>) : [];
 
-    // Iddaa temel market tipleri: 1 = Mac Sonucu (1-X-2), 2 = 2.5 Alt/Ust, 89 = KG Var/Yok
-    if (marketTypeId === 1) {
+    // 1) Mac Sonucu (t=1, st=1)
+    if (t === 1 && st === 1) {
       for (const o of outcomes) {
-        const no = Number(o.no ?? 0);
         const odd = Number(o.odd ?? 0);
-        if (odd <= 1.01) continue;
-        const map: Record<number, { sel: string; label: string }> = {
-          1: { sel: 'home', label: `${homeTeam} Kazanır (MS 1)` },
-          2: { sel: 'draw', label: 'Beraberlik (MS X)' },
-          3: { sel: 'away', label: `${awayTeam} Kazanır (MS 2)` },
-        };
-        const hit = map[no];
-        if (!hit) continue;
-        markets.push({
-          canonicalKey: buildCanonicalMarketKey({ marketType: 'h2h', selection: hit.sel }),
+        const name = String(o.n ?? '').trim();
+        const no = Number(o.no ?? 0);
+        let sel: 'home' | 'draw' | 'away' | null = null;
+        let label = '';
+        if (name === '1' || no === 1) {
+          sel = 'home';
+          label = `${homeTeam} Kazanır (MS 1)`;
+        } else if (name === '0' || name.toLowerCase() === 'x' || no === 2) {
+          sel = 'draw';
+          label = 'Beraberlik (MS X)';
+        } else if (name === '2' || no === 3) {
+          sel = 'away';
+          label = `${awayTeam} Kazanır (MS 2)`;
+        }
+        if (!sel) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({ marketType: 'h2h', selection: sel }),
           category: 'main',
           marketKey: 'h2h',
           marketLabelTr: 'Maç Sonucu',
-          selectionLabelTr: hit.label,
+          selectionLabelTr: label,
           odds: odd,
         });
       }
-    } else if (marketTypeId === 2 && sov) {
+      continue;
+    }
+
+    // 2) Mac Toplam Gol Alt/Ust (SADECE t=2, st=101)
+    if (t === 2 && st === 101 && sovNum !== undefined && Number.isFinite(sovNum)) {
       for (const o of outcomes) {
-        const no = Number(o.no ?? 0);
         const odd = Number(o.odd ?? 0);
-        if (odd <= 1.01) continue;
-        const isOver = no === 2;
-        markets.push({
+        const normName = normalizeText(String(o.n ?? ''));
+        const isUnder = normName === 'alt' || (normName === '' && Number(o.no) === 1);
+        const isOver = normName === 'ust' || (normName === '' && Number(o.no) === 2);
+        if (!isUnder && !isOver) continue;
+        put({
           canonicalKey: buildCanonicalMarketKey({
             marketType: 'totals',
-            line: sov,
+            line: sovNum,
             selection: isOver ? 'over' : 'under',
           }),
           category: 'goals',
           marketKey: 'totals',
-          marketLabelTr: `Toplam Gol ${sov}`,
-          selectionLabelTr: `${sov} ${isOver ? 'Üst' : 'Alt'}`,
-          line: sov,
+          marketLabelTr: `Toplam Gol ${sovNum}`,
+          selectionLabelTr: `${sovNum} ${isOver ? 'Üst' : 'Alt'}`,
+          line: sovNum,
           odds: odd,
         });
       }
-    } else if (marketTypeId === 89) {
+      continue;
+    }
+
+    // 3) Karsilikli Gol (t=2, st=89)
+    if (t === 2 && st === 89) {
       for (const o of outcomes) {
-        const no = Number(o.no ?? 0);
         const odd = Number(o.odd ?? 0);
-        if (odd <= 1.01) continue;
-        const isYes = no === 1;
-        markets.push({
+        const normName = normalizeText(String(o.n ?? ''));
+        const isYes = normName === 'var' || (normName === '' && Number(o.no) === 1);
+        const isNo = normName === 'yok' || (normName === '' && Number(o.no) === 2);
+        if (!isYes && !isNo) continue;
+        put({
           canonicalKey: buildCanonicalMarketKey({
             marketType: 'btts',
             selection: isYes ? 'yes' : 'no',
@@ -180,16 +290,136 @@ function parseIddaaEvent(ev: Record<string, unknown>): IddaaLiveEvent | null {
           odds: odd,
         });
       }
+      continue;
+    }
+
+    // 4) Cifte Sans (t=2, st=92)
+    if (t === 2 && st === 92) {
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const no = Number(o.no ?? 0);
+        const map: Record<number, { sel: string; label: string }> = {
+          1: { sel: '1x', label: `${homeTeam} veya Beraberlik (1X)` },
+          2: { sel: '12', label: `${homeTeam} veya ${awayTeam} (12)` },
+          3: { sel: 'x2', label: `Beraberlik veya ${awayTeam} (X2)` },
+        };
+        const hit = map[no];
+        if (!hit) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: 'double_chance',
+            selection: hit.sel,
+          }),
+          category: 'main',
+          marketKey: 'double_chance',
+          marketLabelTr: 'Çifte Şans',
+          selectionLabelTr: hit.label,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 5) Toplam Korner Sayisi Alt/Ust (t=2, st=48)
+    if (t === 2 && st === 48 && sovNum !== undefined && Number.isFinite(sovNum)) {
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const normName = normalizeText(String(o.n ?? ''));
+        const isUnder = normName === 'alt';
+        const isOver = normName === 'ust';
+        if (!isUnder && !isOver) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: 'corners',
+            line: sovNum,
+            selection: isOver ? 'over' : 'under',
+          }),
+          category: 'corners_cards',
+          marketKey: 'alternate_totals_corners',
+          marketLabelTr: `Toplam Korner ${sovNum}`,
+          selectionLabelTr: `${sovNum} Korner ${isOver ? 'Üst' : 'Alt'}`,
+          line: sovNum,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 6) Toplam Kart Sayisi Alt/Ust (t=2, st=658)
+    if (t === 2 && st === 658 && sovNum !== undefined && Number.isFinite(sovNum)) {
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const normName = normalizeText(String(o.n ?? ''));
+        const isUnder = normName === 'alt';
+        const isOver = normName === 'ust';
+        if (!isUnder && !isOver) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: 'cards',
+            line: sovNum,
+            selection: isOver ? 'over' : 'under',
+          }),
+          category: 'corners_cards',
+          marketKey: 'alternate_totals_cards',
+          marketLabelTr: `Toplam Kart ${sovNum}`,
+          selectionLabelTr: `${sovNum} Kart ${isOver ? 'Üst' : 'Alt'}`,
+          line: sovNum,
+          odds: odd,
+          ruleNote: 'Kırmızı kart Avrupa bürolarında 2 kart puanı sayılabilir; İddaa kuralını kontrol edin.',
+        });
+      }
+      continue;
+    }
+
+    // 7) Oyuncu Ozel Bahisleri (st: 799 Isabetli Sut, 852 Sut, 12 Gol Atar, 797 Asist, 794 Kart)
+    const propMap: Record<
+      number,
+      {
+        propType: 'shots_on_target' | 'shots' | 'anytime_goalscorer' | 'assists' | 'card';
+        marketKey: string;
+        selectionKey: string;
+      }
+    > = {
+      799: { propType: 'shots_on_target', marketKey: 'player_shots_on_target', selectionKey: 'over' },
+      852: { propType: 'shots', marketKey: 'player_shots', selectionKey: 'over' },
+      12: { propType: 'anytime_goalscorer', marketKey: 'player_goal_scorer_anytime', selectionKey: 'yes' },
+      797: { propType: 'assists', marketKey: 'player_assists', selectionKey: 'over' },
+      794: { propType: 'card', marketKey: 'player_to_receive_card', selectionKey: 'yes' },
+    };
+
+    const propInfo = t === 2 ? propMap[st] : undefined;
+    if (propInfo) {
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const rawLabel = String(o.n ?? '').trim();
+        if (!rawLabel) continue;
+        const parsedPlayer = parseIddaaPlayerSelection(rawLabel);
+        if (!parsedPlayer.playerName) continue;
+
+        const labels = formatPlayerPropLabelTr(
+          propInfo.propType,
+          parsedPlayer.playerName,
+          parsedPlayer.line
+        );
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: propInfo.propType,
+            playerName: parsedPlayer.playerName,
+            line: parsedPlayer.line,
+            selection: propInfo.selectionKey,
+          }),
+          category: 'player_props',
+          marketKey: propInfo.marketKey,
+          marketLabelTr: labels.marketLabelTr,
+          selectionLabelTr: labels.selectionLabelTr,
+          line: parsedPlayer.line,
+          playerName: parsedPlayer.playerName,
+          odds: odd,
+          ruleNote: labels.ruleNote,
+        });
+      }
     }
   }
 
-  return {
-    eventId,
-    code: String(ev.c ?? eventId.slice(-4)),
-    homeTeam,
-    awayTeam,
-    kickoffAt,
-    isLive: Boolean(ev.il ?? false),
-    markets,
-  };
+  return Array.from(byCanonical.values());
 }

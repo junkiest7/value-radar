@@ -3,19 +3,23 @@ import {
   formatPlayerPropLabelTr,
   milestoneToOverLine,
   overLineToMilestone,
+  parseIddaaPlayerSelection,
   playersMatch,
   teamsMatch,
 } from '../engine/normalize.js';
 import { calculateValueMetrics, computeFairProbability } from '../engine/valueCalculator.js';
+import { parseIddaaEvent, parseIddaaMarkets } from '../providers/iddaaProvider.js';
 import { getFixtures, getMatchDetail, getValueRadar } from '../services/radarService.js';
 
 describe('Normalize Engine (Takım, Oyuncu, Market Eşiği)', () => {
-  it('Türkçe ve Avrupa takım isimlerini doğru eşleştirir', () => {
+  it('Türkçe ve Avrupa takım isimlerini doğru eşleştirir, benzer farklı takımları reddeder', () => {
     expect(teamsMatch('Galatasaray', 'Galatasaray SK')).toBe(true);
     expect(teamsMatch('Başakşehir', 'Istanbul Basaksehir')).toBe(true);
     expect(teamsMatch('Bayern Münih', 'FC Bayern Munich')).toBe(true);
     expect(teamsMatch('Paris Saint-Germain', 'PSG')).toBe(true);
     expect(teamsMatch('Galatasaray', 'Fenerbahçe')).toBe(false);
+    expect(teamsMatch('Manchester City', 'Manchester United')).toBe(false);
+    expect(teamsMatch('Inter', 'Inter Miami')).toBe(false);
   });
 
   it('Oyuncu isimlerini farklı yazımlarda doğru eşleştirir', () => {
@@ -29,9 +33,86 @@ describe('Normalize Engine (Takım, Oyuncu, Market Eşiği)', () => {
     expect(milestoneToOverLine(2)).toBe(1.5);
     expect(milestoneToOverLine(1)).toBe(0.5);
     expect(overLineToMilestone(1.5)).toBe(2);
+    expect(parseIddaaPlayerSelection('Victor Osimhen 2+')).toEqual({
+      playerName: 'Victor Osimhen',
+      milestone: 2,
+      line: 1.5,
+    });
     const label = formatPlayerPropLabelTr('shots_on_target', 'Victor Osimhen', 1.5);
     expect(label.selectionLabelTr).toBe('Victor Osimhen · 2+ İsabetli Şut');
     expect(label.europeMarketLabel).toBe('Player Shots on Target Over 1.5');
+  });
+});
+
+describe('Iddaa Live Parser Regresyon Testleri', () => {
+  it('il=true ama s=0 olan başlamamış maçı LIVE olarak işaretlemez', () => {
+    const futureEpochSec = Math.floor(Date.now() / 1000) + 7200;
+    const ev = parseIddaaEvent({
+      i: 3339197,
+      hn: 'Beşiktaş',
+      an: 'Galatasaray',
+      sid: 1,
+      s: 0,
+      il: true,
+      d: futureEpochSec,
+      m: [],
+    });
+
+    expect(ev).not.toBeNull();
+    expect(ev!.isLive).toBe(false);
+  });
+
+  it('s=1 ve başlama saati geçmiş maçı LIVE olarak işaretler', () => {
+    const pastEpochSec = Math.floor(Date.now() / 1000) - 1800;
+    const ev = parseIddaaEvent({
+      i: 3269102,
+      hn: 'Fenerbahçe',
+      an: 'Trabzonspor',
+      sid: 1,
+      s: 1,
+      il: true,
+      d: pastEpochSec,
+      m: [],
+    });
+
+    expect(ev).not.toBeNull();
+    expect(ev!.isLive).toBe(true);
+  });
+
+  it('Yan marketleri (1. Yarı st=60, Kombo st=7, Takım st=603/604) asla Maç Toplam Gol (st=101) ile karıştırmaz', () => {
+    const markets = parseIddaaMarkets(
+      [
+        // 1. Yari 2.5 Alt/Ust (st=60) — YANLISLIKLA totals 2.5 uzerine yazmamali!
+        { t: 2, st: 60, s: 1, sov: '2.5', o: [{ no: 1, odd: 1.05, n: 'Alt' }, { no: 2, odd: 5.27, n: 'Üst' }] },
+        // MS + 2.5 Alt/Ust kombo (st=7) — YANLISLIKLA totals 2.5 uzerine yazmamali!
+        { t: 2, st: 7, s: 1, sov: '2.5', o: [{ no: 1, odd: 5.56, n: '1 ve Alt' }, { no: 2, odd: 4.52, n: '0 ve Alt' }] },
+        // Gercek Mac Toplam 2.5 Alt/Ust (st=101)
+        { t: 2, st: 101, s: 1, sov: '2.5', o: [{ no: 1, odd: 2.05, n: 'Alt' }, { no: 2, odd: 1.62, n: 'Üst' }] },
+        // Kapali/askida market (s=0) — reddedilmeli!
+        { t: 1, st: 1, s: 0, o: [{ no: 1, odd: 9.99, n: '1' }] },
+        // Acik Mac Sonucu (t=1, st=1, s=1)
+        { t: 1, st: 1, s: 1, o: [{ no: 1, odd: 2.01, n: '1' }, { no: 2, odd: 3.4, n: '0' }, { no: 3, odd: 2.73, n: '2' }] },
+        // KG Var/Yok (t=2, st=89)
+        { t: 2, st: 89, s: 1, o: [{ no: 1, odd: 1.43, n: 'Var' }, { no: 2, odd: 2.18, n: 'Yok' }] },
+        // Oyuncu Kaleyi Bulan Sut (t=2, st=799)
+        { t: 2, st: 799, s: 1, o: [{ no: 1, odd: 2.0, n: 'Victor Osimhen 2+' }] },
+      ],
+      'Beşiktaş',
+      'Galatasaray'
+    );
+
+    const over25 = markets.find((m) => m.canonicalKey === 'totals::2.5::over');
+    expect(over25?.odds).toBe(1.62);
+
+    const ms1 = markets.find((m) => m.canonicalKey === 'h2h::home');
+    expect(ms1?.odds).toBe(2.01);
+
+    const bttsYes = markets.find((m) => m.canonicalKey === 'btts::yes');
+    expect(bttsYes?.odds).toBe(1.43);
+
+    const osimhenSot = markets.find((m) => m.canonicalKey === 'shots_on_target::v_osimhen::1.5::over');
+    expect(osimhenSot?.odds).toBe(2.0);
+    expect(osimhenSot?.selectionLabelTr).toBe('Victor Osimhen · 2+ İsabetli Şut');
   });
 });
 
