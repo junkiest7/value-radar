@@ -74,6 +74,7 @@ interface OfferSeed {
   line?: number;
   playerName?: string;
   europeAvg: number;
+  openingEuropeAvg?: number;
   oppositeAvg?: number;
   iddaaOdds: number;
   iddaaCode?: string;
@@ -81,6 +82,27 @@ interface OfferSeed {
 }
 
 function buildOffer(
+  homeTeam: string,
+  awayTeam: string,
+  seed: OfferSeed
+): RawMarketOffer {
+  const base = buildOfferBase(homeTeam, awayTeam, seed);
+  const edgeRatio = seed.iddaaOdds / seed.europeAvg;
+  const openingEuropeAvgOdds =
+    seed.openingEuropeAvg ??
+    (edgeRatio >= 1.18
+      ? Number((seed.europeAvg * 1.21).toFixed(2))
+      : edgeRatio >= 1.1
+      ? Number((seed.europeAvg * 1.11).toFixed(2))
+      : Number((seed.europeAvg * 1.02).toFixed(2)));
+  return {
+    ...base,
+    openingEuropeAvgOdds,
+    openingIddaaOdds: seed.iddaaOdds,
+  };
+}
+
+function buildOfferBase(
   homeTeam: string,
   awayTeam: string,
   seed: OfferSeed

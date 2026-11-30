@@ -41,9 +41,10 @@ export default function RadarScreen() {
   const [category, setCategory] = useState<MarketCategory | 'all'>('all');
   const [league, setLeague] = useState<LeagueCode | 'all'>('all');
   const [sort, setSort] = useState<'edge' | 'odds' | 'kickoff'>('edge');
+  const [droppingOnly, setDroppingOnly] = useState<boolean>(false);
 
   const { data, isLoading, isRefetching, error, refetch } = useQuery({
-    queryKey: ['radar', dateScope, league, category, reference, sort],
+    queryKey: ['radar', dateScope, league, category, reference, sort, droppingOnly],
     queryFn: () =>
       fetchRadar({
         date: dateScope === 'all' ? 'all' : undefined,
@@ -52,6 +53,7 @@ export default function RadarScreen() {
         minEdge: 0,
         reference,
         sort,
+        droppingOnly,
       }),
   });
 
@@ -134,13 +136,33 @@ export default function RadarScreen() {
         </View>
       </View>
 
-      {/* Kategori Filtreleri */}
+      {/* Kategori Filtreleri + Sert Dusenler */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         style={styles.stripScroll}
         contentContainerStyle={styles.stripContent}
       >
+        <Pressable
+          onPress={() => {
+            Haptics.selectionAsync().catch(() => {});
+            setDroppingOnly((prev) => !prev);
+          }}
+          style={[
+            styles.chip,
+            droppingOnly && { backgroundColor: colors.coral, borderColor: colors.coral },
+          ]}
+        >
+          <Text
+            style={[
+              styles.chipText,
+              droppingOnly && { color: '#FFFFFF', fontWeight: '800' },
+            ]}
+          >
+            📉 Sert Düşenler
+          </Text>
+        </Pressable>
+
         {CATEGORIES.map((cat) => {
           const active = category === cat;
           const meta = categoryMeta[cat];

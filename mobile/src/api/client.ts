@@ -73,6 +73,7 @@ export function fetchRadar(query: {
   minEdge: number;
   reference: ReferenceMode;
   sort: 'edge' | 'odds' | 'kickoff';
+  droppingOnly?: boolean;
 }): Promise<RadarResponse> {
   return apiGet<RadarResponse>('/api/radar', query);
 }

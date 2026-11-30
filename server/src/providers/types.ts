@@ -11,6 +11,8 @@ export interface RawMarketOffer {
   line?: number;
   iddaaOdds: number;
   iddaaCode?: string;
+  openingEuropeAvgOdds?: number;
+  openingIddaaOdds?: number;
   ruleNote?: string;
   bookmakers: BookmakerOdd[];
   dataMode: 'live' | 'hybrid' | 'demo';

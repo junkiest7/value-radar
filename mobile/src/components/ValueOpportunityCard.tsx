@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { getCategoryMeta, type ThemeColors, useThemeColors } from '@/theme/colors';
 import type { ValueOpportunity } from '@/types/shared';
+import { copyToClipboard } from '@/utils/clipboard';
 import {
   formatKickoffTime,
   formatOdds,
@@ -23,14 +24,29 @@ export function ValueOpportunityCard({
   onPressMatch,
 }: Props) {
   const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
   const colors = useThemeColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const tier = getTierVisual(item.tier, colors);
   const catMeta = getCategoryMeta(colors)[item.category];
+  const movement = item.oddsMovement;
+  const form = item.playerForm;
 
   const toggleExpand = () => {
     Haptics.selectionAsync().catch(() => {});
     setExpanded((prev) => !prev);
+  };
+
+  const handleCopyCode = async () => {
+    const payload = item.iddaaMatchCode
+      ? `${item.iddaaMatchCode}`
+      : `${item.homeTeam} - ${item.awayTeam} | ${item.selectionLabelTr} (${formatOdds(item.iddaaOdds)})`;
+    const ok = await copyToClipboard(payload);
+    if (ok) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
   };
 
   return (
@@ -107,6 +123,33 @@ export function ValueOpportunityCard({
         {item.marketLabelTr} · Avrupa: {item.europeMarketLabel}
       </Text>
 
+      {/* Oran Hareket / Dusus Takibi Seridi */}
+      {movement && movement.europeChangePct <= -2 && (
+        <View
+          style={[
+            styles.dropStrip,
+            movement.isSharpDrop ? styles.dropStripSharp : styles.dropStripMild,
+          ]}
+        >
+          <Ionicons
+            name="trending-down"
+            size={14}
+            color={movement.isSharpDrop ? colors.coral : colors.gold}
+          />
+          <Text
+            style={[
+              styles.dropStripText,
+              { color: movement.isSharpDrop ? colors.coral : colors.gold },
+            ]}
+            numberOfLines={1}
+          >
+            {movement.isSharpDrop ? "Avrupa'da Sert Düştü" : "Avrupa'da Düştü"}:{' '}
+            {formatOdds(movement.openingEuropeAvgOdds)} →{' '}
+            {formatOdds(movement.currentEuropeAvgOdds)} ({formatSignedPct(movement.europeChangePct)})
+          </Text>
+        </View>
+      )}
+
       {/* 3 Sutunlu Oran Karsilastirma */}
       <View style={styles.oddsGrid}>
         <View style={styles.oddsBox}>
@@ -149,7 +192,61 @@ export function ValueOpportunityCard({
         </View>
       </View>
 
-      {/* Alt bilgi ve acilir/kapanir gosterge */}
+      {/* Oyuncu Form & Istatistik Ozeti (Son 5 Mac) */}
+      {form && (
+        <View style={styles.formBox}>
+          <View style={styles.formHeaderRow}>
+            <Text style={styles.formTitle}>
+              SON {form.sampleSize} MAÇ · {form.statLabel.toUpperCase()}
+            </Text>
+            <View
+              style={[
+                styles.hitBadge,
+                form.hitRatePct >= 60 ? styles.hitBadgeGood : styles.hitBadgeNeutral,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.hitBadgeText,
+                  { color: form.hitRatePct >= 60 ? colors.emerald : colors.textSecondary },
+                ]}
+              >
+                {form.hitCount}/{form.sampleSize} (%{form.hitRatePct})
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.formPillsRow}>
+            {form.last5Values.map((val, idx) => {
+              const hit = val >= form.threshold;
+              return (
+                <View
+                  key={idx}
+                  style={[
+                    styles.formStatPill,
+                    hit ? styles.formStatPillHit : styles.formStatPillMiss,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.formStatPillText,
+                      { color: hit ? colors.emerald : colors.textMuted },
+                    ]}
+                  >
+                    {val}
+                  </Text>
+                </View>
+              );
+            })}
+            <Text style={styles.formSummaryText} numberOfLines={1}>
+              Ort. {form.average.toFixed(1)}
+              {form.isEstimated ? ' (tah.)' : ''}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* Alt bilgi, Kopyala butonu ve acilir/kapanir gosterge */}
       <View style={styles.footerRow}>
         <View style={styles.footerMetrics}>
           {item.sharpOdds ? (
@@ -166,15 +263,38 @@ export function ValueOpportunityCard({
           )}
         </View>
 
-        <View style={styles.expandHint}>
-          <Text style={styles.expandHintText}>
-            {expanded ? 'Gizle' : 'Bürolar'}
-          </Text>
-          <Ionicons
-            name={expanded ? 'chevron-up' : 'chevron-down'}
-            size={14}
-            color={colors.textMuted}
-          />
+        <View style={styles.footerActions}>
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              void handleCopyCode();
+            }}
+            style={[styles.copyBtn, copied && styles.copyBtnDone]}
+          >
+            <Ionicons
+              name={copied ? 'checkmark' : 'copy-outline'}
+              size={12}
+              color={copied ? colors.emerald : colors.textSecondary}
+            />
+            <Text style={[styles.copyBtnText, copied && { color: colors.emerald }]}>
+              {copied
+                ? 'Kopyalandı'
+                : item.iddaaMatchCode
+                ? `#${item.iddaaMatchCode}`
+                : 'Kopyala'}
+            </Text>
+          </Pressable>
+
+          <View style={styles.expandHint}>
+            <Text style={styles.expandHintText}>
+              {expanded ? 'Gizle' : 'Bürolar'}
+            </Text>
+            <Ionicons
+              name={expanded ? 'chevron-up' : 'chevron-down'}
+              size={14}
+              color={colors.textMuted}
+            />
+          </View>
         </View>
       </View>
 
@@ -331,7 +451,31 @@ const createStyles = (colors: ThemeColors) =>
     europeSubtitle: {
       color: colors.textMuted,
       fontSize: 12,
-      marginBottom: 12,
+      marginBottom: 10,
+    },
+    dropStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+      marginBottom: 10,
+      borderWidth: 1,
+    },
+    dropStripSharp: {
+      backgroundColor: colors.coralDim,
+      borderColor: `${colors.coral}45`,
+    },
+    dropStripMild: {
+      backgroundColor: colors.goldDim,
+      borderColor: colors.goldBorder,
+    },
+    dropStripText: {
+      fontSize: 11,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+      flex: 1,
     },
     oddsGrid: {
       flexDirection: 'row',
@@ -380,11 +524,82 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: 2,
       fontVariant: ['tabular-nums'],
     },
+    formBox: {
+      marginTop: 10,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+    },
+    formHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 7,
+    },
+    formTitle: {
+      color: colors.textMuted,
+      fontSize: 9,
+      fontWeight: '800',
+      letterSpacing: 0.5,
+    },
+    hitBadge: {
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    hitBadgeGood: {
+      backgroundColor: colors.emeraldDim,
+    },
+    hitBadgeNeutral: {
+      backgroundColor: colors.surfaceElevated,
+    },
+    hitBadgeText: {
+      fontSize: 10,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    formPillsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    formStatPill: {
+      width: 26,
+      height: 24,
+      borderRadius: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+    },
+    formStatPillHit: {
+      backgroundColor: colors.emeraldDim,
+      borderColor: colors.emeraldBorder,
+    },
+    formStatPillMiss: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+    },
+    formStatPillText: {
+      fontSize: 12,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    formSummaryText: {
+      color: colors.textSecondary,
+      fontSize: 11,
+      fontWeight: '700',
+      marginLeft: 'auto',
+      fontVariant: ['tabular-nums'],
+    },
     footerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginTop: 10,
+      gap: 8,
     },
     footerMetrics: {
       flexDirection: 'row',
@@ -398,6 +613,32 @@ const createStyles = (colors: ThemeColors) =>
     },
     footerMetricStrong: {
       color: colors.textSecondary,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    footerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    copyBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+    },
+    copyBtnDone: {
+      backgroundColor: colors.emeraldDim,
+      borderColor: colors.emeraldBorder,
+    },
+    copyBtnText: {
+      color: colors.textSecondary,
+      fontSize: 11,
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
     },

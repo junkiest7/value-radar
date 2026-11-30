@@ -7,6 +7,8 @@ import {
   playersMatch,
   teamsMatch,
 } from '../engine/normalize.js';
+import { resetOddsTrackerForTests, trackOddsMovement } from '../engine/oddsTracker.js';
+import { getPlayerFormSummary } from '../engine/playerFormEngine.js';
 import { calculateValueMetrics, computeFairProbability } from '../engine/valueCalculator.js';
 import { parseIddaaEvent, parseIddaaMarkets } from '../providers/iddaaProvider.js';
 import { getFixtures, getMatchDetail, getValueRadar } from '../services/radarService.js';
@@ -214,7 +216,7 @@ describe('RadarService (Fikstür, Maç Detayı, Value Radar)', () => {
     expect(metrics.activeValuePct).toBeCloseTo(1.11, 1);
   });
 
-  it('Value Radar günün en değerli oranlarını büyükten küçüğe sıralar', async () => {
+  it('Value Radar günün en değerli oranlarını büyükten küçüğe sıralar ve droppingOnly filtresi çalışır', async () => {
     const radar = await getValueRadar({
       minEdge: 0,
       reference: 'europeAvg',
@@ -227,5 +229,49 @@ describe('RadarService (Fikstür, Maç Detayı, Value Radar)', () => {
         radar.opportunities[i].valuePct
       );
     }
+
+    const dropping = await getValueRadar({
+      minEdge: 0,
+      reference: 'europeAvg',
+      sort: 'edge',
+      droppingOnly: true,
+    });
+    expect(dropping.totalCount).toBeGreaterThan(0);
+    expect(dropping.opportunities.every((o) => o.oddsMovement?.isSharpDrop === true)).toBe(true);
+    expect(dropping.opportunities[0].iddaaMatchCode).toBeTruthy();
+  });
+
+  it('OddsTracker Avrupa oranındaki sert düşüşü algılar', () => {
+    resetOddsTrackerForTests();
+    const first = trackOddsMovement({
+      id: 'test-match::osimhen-sot',
+      currentEuropeAvgOdds: 1.8,
+      currentIddaaOdds: 2.0,
+    });
+    expect(first?.isSharpDrop).toBe(false);
+
+    const second = trackOddsMovement({
+      id: 'test-match::osimhen-sot',
+      currentEuropeAvgOdds: 1.4,
+      currentIddaaOdds: 2.0,
+    });
+    expect(second?.openingEuropeAvgOdds).toBe(1.8);
+    expect(second?.europeChangePct).toBeLessThanOrEqual(-20);
+    expect(second?.isSharpDrop).toBe(true);
+  });
+
+  it('PlayerFormEngine bilinen oyuncu için son 5 maç form özeti üretir', () => {
+    const form = getPlayerFormSummary({
+      playerName: 'Victor Osimhen',
+      marketKey: 'player_shots_on_target',
+      line: 1.5,
+      fairProbability: 0.67,
+    });
+    expect(form).toBeDefined();
+    expect(form!.last5Values).toHaveLength(5);
+    expect(form!.threshold).toBe(2);
+    expect(form!.hitCount).toBe(4);
+    expect(form!.hitRatePct).toBe(80);
+    expect(form!.isEstimated).toBe(false);
   });
 });

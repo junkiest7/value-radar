@@ -19,6 +19,7 @@ import { ValueOpportunityCard } from '@/components/ValueOpportunityCard';
 import { useSettingsStore } from '@/store/settingsStore';
 import { getCategoryMeta, type ThemeColors, useThemeColors } from '@/theme/colors';
 import type { MarketCategory } from '@/types/shared';
+import { copyToClipboard } from '@/utils/clipboard';
 import { formatKickoffTime, formatSignedPct, getReferenceLabel } from '@/utils/format';
 
 const CATEGORIES: (MarketCategory | 'all')[] = [
@@ -39,6 +40,7 @@ export default function MatchDetailScreen() {
 
   const [category, setCategory] = useState<MarketCategory | 'all'>('all');
   const [showAll, setShowAll] = useState<boolean>(false);
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
 
   const { data, isLoading, isRefetching, error, refetch } = useQuery({
     queryKey: ['match', id, category, reference, showAll],
@@ -53,6 +55,16 @@ export default function MatchDetailScreen() {
   });
 
   const match = data?.match;
+
+  const handleCopyMatchCode = async () => {
+    if (!match?.iddaaMatchCode) return;
+    const ok = await copyToClipboard(match.iddaaMatchCode);
+    if (ok) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1800);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -95,7 +107,21 @@ export default function MatchDetailScreen() {
                 {match.leagueFlag} {match.leagueName}
               </Text>
               {match.iddaaMatchCode ? (
-                <Text style={styles.heroCode}>İddaa #{match.iddaaMatchCode}</Text>
+                <Pressable
+                  onPress={() => {
+                    void handleCopyMatchCode();
+                  }}
+                  style={[styles.heroCodeBtn, copiedCode && styles.heroCodeBtnDone]}
+                >
+                  <Ionicons
+                    name={copiedCode ? 'checkmark' : 'copy-outline'}
+                    size={12}
+                    color={copiedCode ? colors.emerald : colors.textSecondary}
+                  />
+                  <Text style={[styles.heroCode, copiedCode && { color: colors.emerald }]}>
+                    {copiedCode ? 'Kopyalandı' : `İddaa #${match.iddaaMatchCode}`}
+                  </Text>
+                </Pressable>
               ) : null}
             </View>
 
@@ -273,10 +299,26 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: '700',
     },
+    heroCodeBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+    },
+    heroCodeBtnDone: {
+      backgroundColor: colors.emeraldDim,
+      borderColor: colors.emeraldBorder,
+    },
     heroCode: {
-      color: colors.textMuted,
+      color: colors.textSecondary,
       fontSize: 11,
       fontWeight: '700',
+      fontVariant: ['tabular-nums'],
     },
     heroTeamsRow: {
       flexDirection: 'row',

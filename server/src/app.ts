@@ -130,6 +130,10 @@ export function createApp() {
           minEdge: z.coerce.number().min(0).max(100).default(config.defaultMinEdgePct),
           reference: referenceEnum.default('europeAvg'),
           sort: z.enum(['edge', 'odds', 'kickoff']).default('edge'),
+          droppingOnly: z
+            .union([z.literal('true'), z.literal('false')])
+            .optional()
+            .transform((v) => v === 'true'),
         })
         .parse(req.query);
 
@@ -140,6 +144,7 @@ export function createApp() {
         minEdge: parsed.minEdge,
         reference: parsed.reference as ReferenceMode,
         sort: parsed.sort,
+        droppingOnly: Boolean(parsed.droppingOnly),
       });
       res.json(data);
     } catch (err) {

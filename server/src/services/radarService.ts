@@ -1,5 +1,7 @@
 import { LEAGUE_BY_CODE, TARGET_LEAGUES } from '../config.js';
 import { normalizeText, teamsMatch } from '../engine/normalize.js';
+import { trackOddsMovement } from '../engine/oddsTracker.js';
+import { getPlayerFormSummary } from '../engine/playerFormEngine.js';
 import { calculateValueMetrics } from '../engine/valueCalculator.js';
 import {
   fetchEuropeEventDeepMarkets,
@@ -294,9 +296,26 @@ function evaluateBundleOpportunities(
       reference,
       minEdgePct: minEdge,
     });
+    const id = `${bundle.id}::${offer.canonicalKey}`;
+    const oddsMovement = trackOddsMovement({
+      id,
+      currentEuropeAvgOdds: metrics.europeAvgOdds,
+      currentIddaaOdds: offer.iddaaOdds,
+      seedOpeningEuropeAvg: offer.openingEuropeAvgOdds,
+      seedOpeningIddaa: offer.openingIddaaOdds,
+    });
+    const playerForm =
+      offer.category === 'player_props'
+        ? getPlayerFormSummary({
+            playerName: offer.playerName,
+            marketKey: offer.marketKey,
+            line: offer.line,
+            fairProbability: metrics.fairProbability,
+          })
+        : undefined;
 
     return {
-      id: `${bundle.id}::${offer.canonicalKey}`,
+      id,
       matchId: bundle.id,
       leagueCode: bundle.leagueCode,
       leagueName: league.name,
@@ -337,6 +356,9 @@ function evaluateBundleOpportunities(
       bookmakerCount: offer.bookmakers.length,
       ruleNote: offer.ruleNote,
       iddaaCode: offer.iddaaCode,
+      iddaaMatchCode: bundle.iddaaMatchCode,
+      oddsMovement,
+      playerForm,
       dataMode: offer.dataMode,
       updatedAt: offer.updatedAt,
     };
@@ -574,6 +596,7 @@ export async function getValueRadar(params: {
   minEdge: number;
   reference: ReferenceMode;
   sort: 'edge' | 'odds' | 'kickoff';
+  droppingOnly?: boolean;
 }): Promise<RadarResponse> {
   const { bundles, sourceStatus } = await loadMergedBundles();
   const baseDates = getAvailableDateKeys();
@@ -596,6 +619,9 @@ export async function getValueRadar(params: {
     for (const opp of evaluated) {
       if (!opp.isValue) continue;
       if (params.category && params.category !== 'all' && opp.category !== params.category) {
+        continue;
+      }
+      if (params.droppingOnly && !opp.oddsMovement?.isSharpDrop) {
         continue;
       }
       opportunities.push(opp);

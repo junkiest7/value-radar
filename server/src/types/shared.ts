@@ -42,6 +42,31 @@ export interface BookmakerOdd {
   updatedAt: string;
 }
 
+export interface OddsMovement {
+  openingEuropeAvgOdds: number;
+  currentEuropeAvgOdds: number;
+  /** Ornek: -21.3 (Avrupa orani %21.3 dustu) */
+  europeChangePct: number;
+  openingIddaaOdds: number;
+  currentIddaaOdds: number;
+  iddaaChangePct: number;
+  /** Avrupa'da %8+ sert dusus varken Iddaa yuksek kalmissa true */
+  isSharpDrop: boolean;
+  trackedSince: string;
+}
+
+export interface PlayerFormSummary {
+  statLabel: string;
+  last5Values: number[];
+  threshold: number;
+  average: number;
+  hitCount: number;
+  sampleSize: number;
+  hitRatePct: number;
+  summaryText: string;
+  isEstimated?: boolean;
+}
+
 export interface ValueOpportunity {
   id: string;
   matchId: string;
@@ -89,6 +114,9 @@ export interface ValueOpportunity {
   bookmakerCount: number;
   ruleNote?: string;
   iddaaCode?: string;
+  iddaaMatchCode?: string;
+  oddsMovement?: OddsMovement;
+  playerForm?: PlayerFormSummary;
   dataMode: 'live' | 'hybrid' | 'demo';
   updatedAt: string;
 }
