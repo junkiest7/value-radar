@@ -16,8 +16,11 @@ export function SourceBanner({ status }: Props) {
   const isLive = status.mode === 'live';
   const isHybrid = status.mode === 'hybrid';
   const dotColor = isLive ? colors.emerald : isHybrid ? colors.cyan : colors.gold;
+  const isUnlimited = status.europe.provider === 'kambi-pinnacle';
   const label = isLive
-    ? 'Canlı İddaa + Avrupa'
+    ? isUnlimited
+      ? 'Canlı İddaa + Avrupa (Sınırsız)'
+      : 'Canlı İddaa + Avrupa'
     : isHybrid
     ? status.iddaa.status === 'live'
       ? 'İddaa Canlı · Avrupa Demo'
@@ -30,8 +33,10 @@ export function SourceBanner({ status }: Props) {
       <Text style={styles.text} numberOfLines={1}>
         {label}
       </Text>
-      {status.europe.requestsRemaining !== null &&
-      status.europe.requestsRemaining !== undefined ? (
+      {isUnlimited ? (
+        <Text style={styles.quota}>∞ Sınırsız</Text>
+      ) : status.europe.requestsRemaining !== null &&
+        status.europe.requestsRemaining !== undefined ? (
         <Text style={styles.quota}>Kalan: {status.europe.requestsRemaining}</Text>
       ) : null}
     </View>

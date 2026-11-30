@@ -11,6 +11,7 @@ import { resetOddsTrackerForTests, trackOddsMovement } from '../engine/oddsTrack
 import { getPlayerFormSummary } from '../engine/playerFormEngine.js';
 import { calculateValueMetrics, computeFairProbability } from '../engine/valueCalculator.js';
 import { parseIddaaEvent, parseIddaaMarkets } from '../providers/iddaaProvider.js';
+import { americanToDecimal, ingestKambiBetOffers } from '../providers/kambiPinnacleProvider.js';
 import { resolveTeamLogoUrl, resolveTeamShortCode } from '../providers/teamLogosProvider.js';
 import { getFixtures, getMatchDetail, getValueRadar } from '../services/radarService.js';
 
@@ -281,5 +282,37 @@ describe('RadarService (Fikstür, Maç Detayı, Value Radar)', () => {
     expect(resolveTeamShortCode('Galatasaray')).toBe('GS');
     expect(resolveTeamLogoUrl('Besiktas JK')).toContain('espncdn.com');
     expect(resolveTeamLogoUrl('Galatasaray')).toContain('espncdn.com');
+  });
+
+  it('Pinnacle Amerikan oranını ve Kambi (Unibet) oyuncu bahislerini doğru ayrıştırır', () => {
+    expect(americanToDecimal(-111)).toBeCloseTo(1.9, 2);
+    expect(americanToDecimal(300)).toBe(4);
+
+    const map = new Map();
+    ingestKambiBetOffers(
+      map,
+      'Beşiktaş',
+      'Galatasaray',
+      [
+        {
+          criterion: { englishLabel: 'Full Time' },
+          outcomes: [
+            { englishLabel: '1', odds: 2040, status: 'OPEN' },
+            { englishLabel: 'X', odds: 3400, status: 'OPEN' },
+            { englishLabel: '2', odds: 3350, status: 'OPEN' },
+          ],
+        },
+        {
+          criterion: { englishLabel: "Player's shots on target (Settled using Opta data)" },
+          outcomes: [
+            { englishLabel: 'Over', participant: 'Victor Osimhen', odds: 1400, line: 1500, status: 'OPEN' },
+          ],
+        },
+      ],
+      new Date().toISOString()
+    );
+
+    expect(map.get('h2h::home')?.bookmakers[0]?.odds).toBe(2.04);
+    expect(map.get('shots_on_target::v_osimhen::1.5::over')?.bookmakers[0]?.odds).toBe(1.4);
   });
 });

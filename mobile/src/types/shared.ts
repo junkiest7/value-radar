@@ -205,7 +205,7 @@ export interface DataSourceStatus {
     note?: string;
   };
   europe: {
-    provider: 'the-odds-api' | 'demo';
+    provider: 'kambi-pinnacle' | 'the-odds-api' | 'demo';
     status: 'live' | 'demo';
     label: string;
     lastSyncAt: string;

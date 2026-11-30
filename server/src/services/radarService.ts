@@ -11,6 +11,10 @@ import {
   fetchIddaaEventDetailMarkets,
   fetchIddaaLiveEvents,
 } from '../providers/iddaaProvider.js';
+import {
+  fetchKambiEventDeepMarkets,
+  fetchUnlimitedEuropeEvents,
+} from '../providers/kambiPinnacleProvider.js';
 import { getAvailableDateKeys, getDemoMatchBundles } from '../providers/mockDataProvider.js';
 import {
   ensureTeamLogosLoaded,
@@ -144,14 +148,42 @@ async function loadMergedBundles(): Promise<{
   iddaaEvents: IddaaLiveEvent[];
   sourceStatus: DataSourceStatus;
 }> {
-  const [iddaaRes, europeRes] = await Promise.all([
+  const [iddaaRes, unlimitedRes] = await Promise.all([
     fetchIddaaLiveEvents(),
-    fetchEuropeLiveEvents(),
+    fetchUnlimitedEuropeEvents(),
     ensureTeamLogosLoaded().catch(() => {}),
   ]);
 
+  let europeEvents = unlimitedRes.events;
+  let europeProvider: DataSourceStatus['europe']['provider'] =
+    unlimitedRes.status === 'live' ? 'kambi-pinnacle' : 'demo';
+  let europeStatus: 'live' | 'demo' = unlimitedRes.status;
+  let europeLabel =
+    unlimitedRes.status === 'live'
+      ? 'Unibet (Kambi EU) + Pinnacle (Sınırsız)'
+      : 'Avrupa Simülasyon (Demo)';
+  let europeLastSyncAt = unlimitedRes.lastSyncAt;
+  let europeNote: string | undefined = unlimitedRes.note;
+  let requestsRemaining: number | null = null;
+  let requestsUsed: number | null = null;
+
+  // Sadece sinirsiz kaynak bos donerse opsiyonel The Odds API yedegine bak
+  if (europeStatus !== 'live') {
+    const fallbackRes = await fetchEuropeLiveEvents();
+    if (fallbackRes.status === 'live' && fallbackRes.events.length > 0) {
+      europeEvents = fallbackRes.events;
+      europeProvider = 'the-odds-api';
+      europeStatus = 'live';
+      europeLabel = 'The Odds API (Yedek)';
+      europeLastSyncAt = fallbackRes.lastSyncAt;
+      europeNote = fallbackRes.note;
+      requestsRemaining = fallbackRes.requestsRemaining;
+      requestsUsed = fallbackRes.requestsUsed;
+    }
+  }
+
   const demoBundles = getDemoMatchBundles();
-  const hasLiveEurope = europeRes.status === 'live' && europeRes.events.length > 0;
+  const hasLiveEurope = europeStatus === 'live' && europeEvents.length > 0;
   const hasLiveIddaa = iddaaRes.status === 'live' && iddaaRes.events.length > 0;
 
   const mode: DataSourceStatus['mode'] =
@@ -167,20 +199,18 @@ async function loadMergedBundles(): Promise<{
       note: iddaaRes.note,
     },
     europe: {
-      provider: hasLiveEurope ? 'the-odds-api' : 'demo',
-      status: hasLiveEurope ? 'live' : 'demo',
-      label: hasLiveEurope ? 'The Odds API (Avrupa Canlı)' : 'Avrupa Simülasyon (Demo)',
-      lastSyncAt: europeRes.lastSyncAt,
-      requestsRemaining: europeRes.requestsRemaining,
-      requestsUsed: europeRes.requestsUsed,
-      note: europeRes.note,
+      provider: europeProvider,
+      status: europeStatus,
+      label: europeLabel,
+      lastSyncAt: europeLastSyncAt,
+      requestsRemaining,
+      requestsUsed,
+      note: europeNote,
     },
     leagues: TARGET_LEAGUES,
   };
 
   if (!hasLiveEurope) {
-    // Canli Avrupa yoksa demo veriyle calis; canli iddaa varsa yalnizca kesin eslesen maclarin
-    // ayni canonicalKey oranlarini (h2h, totals, btts) uzerine yaz — ancak sahte/eski maclarla karistirma
     if (hasLiveIddaa) {
       const hybridBundles = demoBundles.map((bundle) =>
         overlayIddaaOntoBundle(bundle, iddaaRes.events)
@@ -200,13 +230,13 @@ async function loadMergedBundles(): Promise<{
     };
   }
 
-  const liveBundles: RawMatchBundle[] = europeRes.events
+  const liveBundles: RawMatchBundle[] = europeEvents
     .map((euEv) => buildBundleFromEuropeEvent(euEv, iddaaRes.events))
     .filter((b) => b.offers.length > 0 || !hasLiveIddaa);
 
   return {
     bundles: liveBundles.length > 0 ? liveBundles : demoBundles,
-    europeEvents: europeRes.events,
+    europeEvents,
     iddaaEvents: iddaaRes.events,
     sourceStatus,
   };
@@ -517,6 +547,61 @@ export async function getFixtures(params: {
   };
 }
 
+async function enrichBundleDeep(
+  bundle: RawMatchBundle,
+  europeEvents: EuropeLiveEvent[],
+  sourceStatus: DataSourceStatus
+): Promise<RawMatchBundle> {
+  if (sourceStatus.europe.status !== 'live' || !bundle.iddaaEventId) {
+    return bundle;
+  }
+
+  const league = LEAGUE_BY_CODE[bundle.leagueCode];
+  const deepEuPromise = bundle.id.startsWith('kambi_')
+    ? fetchKambiEventDeepMarkets(
+        bundle.id,
+        bundle.leagueCode,
+        bundle.homeTeam,
+        bundle.awayTeam,
+        bundle.kickoffAt
+      )
+    : fetchEuropeEventDeepMarkets(bundle.leagueCode, bundle.id, league.supportsFreePlayerProps);
+
+  const [deepEu, deepIddaa] = await Promise.all([
+    deepEuPromise,
+    fetchIddaaEventDetailMarkets(bundle.iddaaEventId, bundle.homeTeam, bundle.awayTeam),
+  ]);
+
+  const baseEu = europeEvents.find((e) => e.id === bundle.id);
+  if (deepIddaa.length === 0 || (!baseEu && !deepEu)) {
+    return bundle;
+  }
+
+  const mergedEuMap: EuropeLiveEvent['offersByCanonicalKey'] = new Map();
+  if (baseEu) {
+    for (const [k, v] of baseEu.offersByCanonicalKey.entries()) {
+      mergedEuMap.set(k, { ...v, bookmakers: [...v.bookmakers] });
+    }
+  }
+  if (deepEu) {
+    for (const [k, v] of deepEu.offersByCanonicalKey.entries()) {
+      const existing = mergedEuMap.get(k);
+      if (existing) {
+        for (const bm of v.bookmakers) {
+          if (!existing.bookmakers.some((b) => b.bookmakerKey === bm.bookmakerKey)) {
+            existing.bookmakers.push(bm);
+          }
+        }
+      } else {
+        mergedEuMap.set(k, { ...v, bookmakers: [...v.bookmakers] });
+      }
+    }
+  }
+
+  const deepOffers = mergeMarketsIntoOffers(mergedEuMap, deepIddaa, bundle.iddaaMatchCode);
+  return deepOffers.length > bundle.offers.length ? { ...bundle, offers: deepOffers } : bundle;
+}
+
 export async function getMatchDetail(params: {
   matchId: string;
   minEdge: number;
@@ -528,32 +613,7 @@ export async function getMatchDetail(params: {
   const baseBundle = bundles.find((b) => b.id === params.matchId);
   if (!baseBundle) return null;
 
-  let bundle = baseBundle;
-
-  // Canli moddaysak hem iddaa.com 100+ market detayini hem de Avrupa ek/oyuncu marketlerini cekip birlestir
-  if (sourceStatus.europe.status === 'live' && bundle.iddaaEventId) {
-    const league = LEAGUE_BY_CODE[bundle.leagueCode];
-    const [deepEu, deepIddaa] = await Promise.all([
-      fetchEuropeEventDeepMarkets(bundle.leagueCode, bundle.id, league.supportsFreePlayerProps),
-      fetchIddaaEventDetailMarkets(bundle.iddaaEventId, bundle.homeTeam, bundle.awayTeam),
-    ]);
-
-    const baseEu = europeEvents.find((e) => e.id === bundle.id);
-    if (deepIddaa.length > 0 && (baseEu || deepEu)) {
-      const mergedEuMap: EuropeLiveEvent['offersByCanonicalKey'] = new Map();
-      if (baseEu) {
-        for (const [k, v] of baseEu.offersByCanonicalKey.entries()) mergedEuMap.set(k, v);
-      }
-      if (deepEu) {
-        for (const [k, v] of deepEu.offersByCanonicalKey.entries()) mergedEuMap.set(k, v);
-      }
-
-      const deepOffers = mergeMarketsIntoOffers(mergedEuMap, deepIddaa, bundle.iddaaMatchCode);
-      if (deepOffers.length > bundle.offers.length) {
-        bundle = { ...bundle, offers: deepOffers };
-      }
-    }
-  }
+  const bundle = await enrichBundleDeep(baseBundle, europeEvents, sourceStatus);
 
   const allEvaluated = evaluateBundleOpportunities(bundle, params.reference, params.minEdge).sort(
     (a, b) => b.valuePct - a.valuePct
@@ -599,7 +659,7 @@ export async function getValueRadar(params: {
   sort: 'edge' | 'odds' | 'kickoff';
   droppingOnly?: boolean;
 }): Promise<RadarResponse> {
-  const { bundles, sourceStatus } = await loadMergedBundles();
+  const { bundles, europeEvents, sourceStatus } = await loadMergedBundles();
   const baseDates = getAvailableDateKeys();
   const todayKey = baseDates[0].date;
 
@@ -610,12 +670,25 @@ export async function getValueRadar(params: {
     selectedDate = hasToday ? todayKey : 'all';
   }
 
-  const opportunities: ValueOpportunity[] = [];
-  for (const bundle of bundles) {
-    if (bundle.dateKey < todayKey) continue;
-    if (selectedDate !== 'all' && bundle.dateKey !== selectedDate) continue;
-    if (params.league && params.league !== 'all' && bundle.leagueCode !== params.league) continue;
+  const candidateBundles = bundles.filter((bundle) => {
+    if (bundle.dateKey < todayKey) return false;
+    if (selectedDate !== 'all' && bundle.dateKey !== selectedDate) return false;
+    if (params.league && params.league !== 'all' && bundle.leagueCode !== params.league) return false;
+    return true;
+  });
 
+  // Sinirsiz Kambi + Iddaa modunda ilk 15 macin derin marketlerini (oyuncu, korner, alt/ust, KG) paralel tara
+  const enrichedBundles =
+    sourceStatus.europe.provider === 'kambi-pinnacle'
+      ? await Promise.all(
+          candidateBundles.map((b, idx) =>
+            idx < 15 ? enrichBundleDeep(b, europeEvents, sourceStatus) : Promise.resolve(b)
+          )
+        )
+      : candidateBundles;
+
+  const opportunities: ValueOpportunity[] = [];
+  for (const bundle of enrichedBundles) {
     const evaluated = evaluateBundleOpportunities(bundle, params.reference, params.minEdge);
     for (const opp of evaluated) {
       if (!opp.isValue) continue;
