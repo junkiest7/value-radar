@@ -17,7 +17,14 @@
       }
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Value Radar",
+      "shortName": "Value Radar",
+      "themeColor": "#070B14",
+      "backgroundColor": "#070B14",
+      "display": "standalone"
     },
     "plugins": [
       "expo-router",

@@ -1,11 +1,12 @@
 services:
   - type: web
-    name: value-radar-server
+    name: value-radar
     runtime: node
     plan: free
-    rootDir: server
-    buildCommand: npm install --include=dev && npm run build
-    startCommand: npm start
+    buildCommand: >-
+      cd mobile && npm install --include=dev && npm run sync-types && npm run export:web &&
+      cd ../server && npm install --include=dev && npm run build
+    startCommand: cd server && npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV

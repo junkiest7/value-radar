@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { ReferenceMode } from '@/types/shared';
@@ -8,6 +9,16 @@ export function detectDefaultApiUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL;
   if (envUrl && envUrl.trim().length > 0) {
     return envUrl.trim().replace(/\/+$/, '');
+  }
+
+  // Web / iOS PWA: Render veya kendi sunucusundan tek URL ile sunuluyorsa ayni origin'i kullan
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
+    const port = window.location.port;
+    const isExpoDevPort = port === '8081' || port === '19006' || port === '8082';
+    if (!isExpoDevPort) {
+      return window.location.origin.replace(/\/+$/, '');
+    }
+    return `http://${window.location.hostname || 'localhost'}:4100`;
   }
 
   // Expo Go LAN/tunnel gelistirme makinesi IP'sini otomatik yakala

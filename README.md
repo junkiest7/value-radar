@@ -1,6 +1,6 @@
 # Value Radar
 
-Maçkolik tarzı tarih/lig fikstürü ile **iddaa.com (Türkiye)** ve **Avrupa bahis piyasası** oranlarını tüm marketlerde (Oyuncu Özel Bahisleri, Maç Sonucu, Gol Alt/Üst, KG Var/Yok, Korner, Kart, Handikap) karşılaştırıp yalnızca **İddaa'da daha değerli (+EV) olan oranları** yakalayan iPhone uygulaması.
+Maçkolik tarzı tarih/lig fikstürü ile **iddaa.com (Türkiye)** ve **Avrupa bahis piyasası** oranlarını tüm marketlerde (Oyuncu Özel Bahisleri, Maç Sonucu, Gol Alt/Üst, KG Var/Yok, Korner, Kart, Handikap) karşılaştırıp yalnızca **İddaa'da daha değerli (+EV) olan oranları** yakalayan **iPhone PWA & Native (Expo)** uygulaması.
 
 ## Kapsanan 9 Lig
 - 🇹🇷 Trendyol Süper Lig
@@ -13,38 +13,41 @@ Maçkolik tarzı tarih/lig fikstürü ile **iddaa.com (Türkiye)** ve **Avrupa b
 - 🇩🇪 Bundesliga
 - 🇫🇷 Ligue 1
 
-## Proje Yapısı
-- `shared/types.ts` — Backend ve iPhone uygulaması arasındaki ortak TypeScript veri sözleşmesi.
-- `server/` — Node.js 22 (TypeScript) + Express + Zod + Vitest:
-  - `src/engine/normalize.ts` — Takım/oyuncu fuzzy eşleştirme ve eşik dönüşümü (`2+ İsabetli Şut ↔ Over 1.5`).
-  - `src/engine/valueCalculator.ts` — Marj arındırma (De-Vig No-Vig Fair Odds), +% Değer/+EV ve Çeyrek Kelly hesaplayıcı.
-  - `src/providers/iddaaProvider.ts` — `iddaa.com` bülten adaptörü (erişim kısıtında otomatik fallback).
-  - `src/providers/europeOddsProvider.ts` — Ücretsiz **The Odds API v4** (500 kredi/ay) adaptörü + maç detayında on-demand oyuncu bahisleri.
-  - `src/providers/mockDataProvider.ts` — API anahtarı olmadan hemen çalışan 9 ligli gerçekçi simülasyon verisi.
-- `mobile/` — React Native + Expo SDK 58 (Expo Router) iPhone uygulaması:
-  - **Fikstür** — Tarih şeridi, 9 lig filtresi, takım/oyuncu arama ve her maçta en yüksek değerli oran rozeti.
-  - **Maç Detayı** — Varsayılan olarak yalnızca değerli oranları gösterir, genişletilebilir Avrupa büro kırılımı + İddaa kural farkı uyarısı.
-  - **Value Radar** — Günün En Değerli Oranları tarayıcısı (kategori, lig, minimum +% eşiği ve sıralama filtreleri).
-  - **Ayarlar & Kaynaklar** — Referans piyasa seçici (Avrupa Ort. / Sharp-Pinnacle / En Düşük Avrupa), kasa Kelly simülatörü ve canlı API kota durumu.
+## iPhone'da Çalıştırma Yöntemleri
 
-## Hızlı Başlangıç
+### 1. En Kolay & Ücretsiz: PWA (Ana Ekrana Ekle — Önerilen)
+Apple Developer hesabı (\$99/yıl) veya bilgisayarın açık kalması gerekmez.
+1. Bu repoyu **Render.com**'a (`New +` → `Blueprint` → `junkiest7/value-radar`) tek tıkla ücretsiz deploy et. ([render.yaml](./render.yaml) hem PWA'yı hem backend API'yi tek HTTPS URL'de otomatik derler.)
+2. Render'ın verdiği `https://value-radar.onrender.com` adresini **iPhone Safari**'de aç.
+3. Alt ortadaki **Paylaş (⬆)** butonuna bas → **"Ana Ekrana Ekle"** seç → **Ekle**.
+4. Artık iPhone ana ekranında kendi ikonuyla, adres çubuğu olmadan tam ekran (`standalone`) native uygulama gibi açılır.
 
-### 1. Backend'i Başlat
+### 2. Yerel Bilgisayarda PWA Testi
 ```bash
-cd server
-npm install
-cp .env.example .env
-# (Opsiyonel) Ücretsiz The Odds API anahtarınızı .env içine THE_ODDS_API_KEY=... olarak ekleyin
-npm run dev
+cd mobile && npm install && npm run export:web
+cd ../server && npm install && npm run dev
 ```
-> Anahtar vermeden hemen 9 ligli gerçekçi demo verisiyle (örn. Galatasaray - Beşiktaş · Victor Osimhen 2+ İsabetli Şut: Avrupa 1.40 vs İddaa 2.00) çalışır.
+Tarayıcıdan `http://localhost:4100` (veya aynı Wi-Fi'daki iPhone Safari'den `http://<BILGISAYAR_IP>:4100`) açabilirsin.
 
-### 2. iPhone Uygulamasını Başlat
+### 3. Expo Go ile Hızlı Test
 ```bash
-cd mobile
-npm install
-npx expo start --tunnel
+cd server && npm install && npm run dev
+# İkinci terminalde:
+cd mobile && npm install && npx expo start --tunnel
 ```
-QR kodu iPhone'unuzdaki **Expo Go** ile okutun.
+Çıkan QR kodu iPhone'daki **Expo Go** ile okut.
+
+### 4. Expo Go Harici Native iOS Kurulumu
+- **EAS Build / TestFlight:** `eas build --platform ios` ile gerçek `.ipa` üretip TestFlight üzerinden yükleyebilirsin *(Apple Developer hesabı gerektirir)*.
+- **AltStore / Sideloadly / Xcode (Mac):** Ücretsiz Apple ID ile 7 günlük imzalı native kurulum yapılabilir.
+
+---
+
+## Canlı Avrupa Oranları (Ücretsiz 500 Kredi/Ay)
+`server/.env` dosyasına (veya Render Environment Variables bölümüne) [The Odds API](https://the-odds-api.com) üzerinden alacağın ücretsiz anahtarı ekle:
+```env
+THE_ODDS_API_KEY=senin_api_anahtarin
+```
+> Anahtar olmadan hemen 9 ligli gerçekçi demo verisiyle (örn. Galatasaray - Beşiktaş · Victor Osimhen 2+ İsabetli Şut: Avrupa 1.40 vs İddaa 2.00) çalışır.
 
 > **Sorumlu Kullanım (18+):** Value Radar yalnızca piyasa oranlarını istatistiksel olarak karşılaştırır; kazanç garantisi vermez.

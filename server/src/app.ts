@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
@@ -10,6 +13,8 @@ import {
   getValueRadar,
 } from './services/radarService.js';
 import type { LeagueCode, MarketCategory, ReferenceMode } from './types/shared.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const leagueEnum = z.enum([
   'all',
@@ -141,6 +146,30 @@ export function createApp() {
       next(err);
     }
   });
+
+  // Derlenmis PWA (mobile/dist-web) mevcutsa ayni sunucudan HTTPS PWA olarak servis et
+  const pwaDirCandidates = [
+    resolve(__dirname, '../../mobile/dist-web'),
+    resolve(__dirname, '../../../mobile/dist-web'),
+  ];
+  const pwaDir = pwaDirCandidates.find((dir) => existsSync(resolve(dir, 'index.html')));
+
+  if (pwaDir) {
+    app.use(
+      express.static(pwaDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
+
+    app.get(/^(?!\/api\/).*/, (_req, res) => {
+      res.sendFile(resolve(pwaDir, 'index.html'));
+    });
+  }
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof z.ZodError) {
