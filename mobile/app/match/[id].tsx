@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { fetchMatchDetail } from '@/api/client';
 import { ErrorState } from '@/components/ErrorState';
+import { TeamLogo } from '@/components/TeamLogo';
 import { ValueOpportunityCard } from '@/components/ValueOpportunityCard';
 import { useSettingsStore } from '@/store/settingsStore';
 import { getCategoryMeta, type ThemeColors, useThemeColors } from '@/theme/colors';
@@ -127,9 +128,11 @@ export default function MatchDetailScreen() {
 
             <View style={styles.heroTeamsRow}>
               <View style={styles.teamCol}>
-                <View style={styles.badgeCircle}>
-                  <Text style={styles.badgeLetters}>{match.homeShort}</Text>
-                </View>
+                <TeamLogo
+                  uri={match.homeLogoUrl}
+                  shortCode={match.homeShort}
+                  size={54}
+                />
                 <Text style={styles.heroTeamName} numberOfLines={2}>
                   {match.homeTeam}
                 </Text>
@@ -160,9 +163,11 @@ export default function MatchDetailScreen() {
               </View>
 
               <View style={styles.teamCol}>
-                <View style={styles.badgeCircle}>
-                  <Text style={styles.badgeLetters}>{match.awayShort}</Text>
-                </View>
+                <TeamLogo
+                  uri={match.awayLogoUrl}
+                  shortCode={match.awayShort}
+                  size={54}
+                />
                 <Text style={styles.heroTeamName} numberOfLines={2}>
                   {match.awayTeam}
                 </Text>
@@ -329,22 +334,7 @@ const createStyles = (colors: ThemeColors) =>
     teamCol: {
       flex: 1,
       alignItems: 'center',
-      gap: 6,
-    },
-    badgeCircle: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      backgroundColor: colors.surfaceElevated,
-      borderWidth: 1,
-      borderColor: colors.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    badgeLetters: {
-      color: colors.textPrimary,
-      fontSize: 13,
-      fontWeight: '900',
+      gap: 8,
     },
     heroTeamName: {
       color: colors.textPrimary,

@@ -132,6 +132,8 @@ export interface FixtureSummary {
   awayTeam: string;
   homeShort: string;
   awayShort: string;
+  homeLogoUrl?: string;
+  awayLogoUrl?: string;
   kickoffAt: string;
   dateKey: string;
   status: MatchStatus;

@@ -11,6 +11,7 @@ import { resetOddsTrackerForTests, trackOddsMovement } from '../engine/oddsTrack
 import { getPlayerFormSummary } from '../engine/playerFormEngine.js';
 import { calculateValueMetrics, computeFairProbability } from '../engine/valueCalculator.js';
 import { parseIddaaEvent, parseIddaaMarkets } from '../providers/iddaaProvider.js';
+import { resolveTeamLogoUrl, resolveTeamShortCode } from '../providers/teamLogosProvider.js';
 import { getFixtures, getMatchDetail, getValueRadar } from '../services/radarService.js';
 
 describe('Normalize Engine (Takım, Oyuncu, Market Eşiği)', () => {
@@ -273,5 +274,12 @@ describe('RadarService (Fikstür, Maç Detayı, Value Radar)', () => {
     expect(form!.hitCount).toBe(4);
     expect(form!.hitRatePct).toBe(80);
     expect(form!.isEstimated).toBe(false);
+  });
+
+  it('Takım logolarını ve doğru kısaltmaları (BJK, GS) çözer', () => {
+    expect(resolveTeamShortCode('Besiktas JK')).toBe('BJK');
+    expect(resolveTeamShortCode('Galatasaray')).toBe('GS');
+    expect(resolveTeamLogoUrl('Besiktas JK')).toContain('espncdn.com');
+    expect(resolveTeamLogoUrl('Galatasaray')).toContain('espncdn.com');
   });
 });

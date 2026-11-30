@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { TeamLogo } from '@/components/TeamLogo';
 import { type ThemeColors, useThemeColors } from '@/theme/colors';
 import type { FixtureSummary } from '@/types/shared';
 import { formatKickoffTime, formatOdds, formatSignedPct } from '@/utils/format';
@@ -47,9 +48,12 @@ export function FixtureRow({ match, onPress }: Props) {
 
       <View style={styles.centerCol}>
         <View style={styles.teamLine}>
-          <Text style={styles.teamName} numberOfLines={1}>
-            {match.homeTeam}
-          </Text>
+          <View style={styles.teamIdentity}>
+            <TeamLogo uri={match.homeLogoUrl} shortCode={match.homeShort} size={18} />
+            <Text style={styles.teamName} numberOfLines={1}>
+              {match.homeTeam}
+            </Text>
+          </View>
           {match.score !== undefined && (
             <Text style={[styles.scoreText, isLive && styles.scoreLive]}>
               {match.score.home}
@@ -57,9 +61,12 @@ export function FixtureRow({ match, onPress }: Props) {
           )}
         </View>
         <View style={styles.teamLine}>
-          <Text style={styles.teamName} numberOfLines={1}>
-            {match.awayTeam}
-          </Text>
+          <View style={styles.teamIdentity}>
+            <TeamLogo uri={match.awayLogoUrl} shortCode={match.awayShort} size={18} />
+            <Text style={styles.teamName} numberOfLines={1}>
+              {match.awayTeam}
+            </Text>
+          </View>
           {match.score !== undefined && (
             <Text style={[styles.scoreText, isLive && styles.scoreLive]}>
               {match.score.away}
@@ -177,14 +184,20 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 2,
+      marginBottom: 3,
+    },
+    teamIdentity: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flex: 1,
+      gap: 7,
+      marginRight: 6,
     },
     teamName: {
       color: colors.textPrimary,
       fontSize: 14,
       fontWeight: '700',
       flex: 1,
-      marginRight: 6,
     },
     scoreText: {
       color: colors.textPrimary,

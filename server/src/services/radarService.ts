@@ -12,6 +12,11 @@ import {
   fetchIddaaLiveEvents,
 } from '../providers/iddaaProvider.js';
 import { getAvailableDateKeys, getDemoMatchBundles } from '../providers/mockDataProvider.js';
+import {
+  ensureTeamLogosLoaded,
+  resolveTeamLogoUrl,
+  resolveTeamShortCode,
+} from '../providers/teamLogosProvider.js';
 import type {
   EuropeLiveEvent,
   IddaaLiveEvent,
@@ -74,14 +79,7 @@ function formatDateTabMeta(dateKey: string, todayKey: string): {
 }
 
 function makeShortCode(teamName: string): string {
-  const words = teamName
-    .replace(/[^A-Za-zÇĞİÖŞÜçğıöşü\s]/g, '')
-    .trim()
-    .split(/\s+/);
-  if (words.length >= 2) {
-    return (words[0].slice(0, 2) + words[1].slice(0, 1)).toUpperCase();
-  }
-  return teamName.slice(0, 3).toUpperCase();
+  return resolveTeamShortCode(teamName);
 }
 
 function findMatchingIddaaEvent(
@@ -149,6 +147,7 @@ async function loadMergedBundles(): Promise<{
   const [iddaaRes, europeRes] = await Promise.all([
     fetchIddaaLiveEvents(),
     fetchEuropeLiveEvents(),
+    ensureTeamLogosLoaded().catch(() => {}),
   ]);
 
   const demoBundles = getDemoMatchBundles();
@@ -384,8 +383,10 @@ function toFixtureSummary(
     leagueFlag: league.flag,
     homeTeam: bundle.homeTeam,
     awayTeam: bundle.awayTeam,
-    homeShort: bundle.homeShort,
-    awayShort: bundle.awayShort,
+    homeShort: bundle.homeShort || resolveTeamShortCode(bundle.homeTeam),
+    awayShort: bundle.awayShort || resolveTeamShortCode(bundle.awayTeam),
+    homeLogoUrl: resolveTeamLogoUrl(bundle.homeTeam),
+    awayLogoUrl: resolveTeamLogoUrl(bundle.awayTeam),
     kickoffAt: bundle.kickoffAt,
     dateKey: bundle.dateKey,
     status: bundle.status,
