@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Value Radar",
+    "slug": "value-radar",
+    "scheme": "valueradar",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#070B14",
+    "ios": {
+      "bundleIdentifier": "com.valueradar.app",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
+          "backgroundColor": "#070B14"
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "http://localhost:4100"
+    }
+  }
+}
