@@ -1,6 +1,7 @@
 import { useSettingsStore } from '@/store/settingsStore';
 import type {
   DataSourceStatus,
+  DroppingOddsResponse,
   FixturesResponse,
   LeagueCode,
   MarketCategory,
@@ -22,7 +23,7 @@ async function apiGet<T>(path: string, params?: Record<string, string | number |
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  const timer = setTimeout(() => controller.abort(), 15_000);
 
   try {
     const res = await fetch(url.toString(), {
@@ -38,7 +39,7 @@ async function apiGet<T>(path: string, params?: Record<string, string | number |
   } catch (err) {
     clearTimeout(timer);
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`Bağlantı zaman aşımına uğradı (${baseUrl}). Ayarlar'dan sunucu adresini kontrol edin.`);
+      throw new Error(`Bağlantı zaman aşımına uğradı (${baseUrl}). Lütfen tekrar deneyin.`);
     }
     throw err;
   }
@@ -72,10 +73,14 @@ export function fetchRadar(query: {
   category?: MarketCategory | 'all';
   minEdge: number;
   reference: ReferenceMode;
-  sort: 'edge' | 'odds' | 'kickoff';
+  sort?: 'diff' | 'edge' | 'odds' | 'kickoff';
   droppingOnly?: boolean;
 }): Promise<RadarResponse> {
   return apiGet<RadarResponse>('/api/radar', query);
+}
+
+export function fetchDroppingOdds(): Promise<DroppingOddsResponse> {
+  return apiGet<DroppingOddsResponse>('/api/dropping');
 }
 
 export function fetchSystemStatus(): Promise<DataSourceStatus> {

@@ -26,6 +26,7 @@ const TAB_CONFIG: Record<
     label: string;
     icon: keyof typeof Ionicons.glyphMap;
     activeIcon: keyof typeof Ionicons.glyphMap;
+    accent?: 'coral';
   }
 > = {
   index: {
@@ -37,6 +38,12 @@ const TAB_CONFIG: Record<
     label: 'Value Radar',
     icon: 'pulse-outline',
     activeIcon: 'pulse',
+  },
+  dropping: {
+    label: 'Düşenler',
+    icon: 'trending-down-outline',
+    activeIcon: 'trending-down',
+    accent: 'coral',
   },
   settings: {
     label: 'Ayarlar',
@@ -65,7 +72,8 @@ function CustomTabBar({ state, navigateToTab, insets }: CustomTabBarProps) {
         const cfg = TAB_CONFIG[route.name];
         if (!cfg) return null;
         const focused = state.index === idx;
-        const tint = focused ? colors.emerald : colors.textMuted;
+        const activeColor = cfg.accent === 'coral' ? colors.coral : colors.emerald;
+        const tint = focused ? activeColor : colors.textMuted;
 
         return (
           <Pressable
@@ -83,12 +91,12 @@ function CustomTabBar({ state, navigateToTab, insets }: CustomTabBarProps) {
             <View
               style={[
                 styles.activeIndicator,
-                focused && { backgroundColor: colors.emerald },
+                focused && { backgroundColor: activeColor },
               ]}
             />
             <Ionicons
               name={focused ? cfg.activeIcon : cfg.icon}
-              size={22}
+              size={21}
               color={tint}
             />
             <Text
@@ -131,7 +139,14 @@ export default function TabsLayout() {
         name="radar"
         options={{
           title: 'Value Radar',
-          headerTitle: 'Günün Değerli Oranları',
+          headerTitle: 'Value Radar',
+        }}
+      />
+      <Tabs.Screen
+        name="dropping"
+        options={{
+          title: 'Düşenler',
+          headerTitle: 'Avrupa Oran Düşüşleri',
         }}
       />
       <Tabs.Screen
@@ -159,19 +174,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingTop: 9,
     paddingBottom: 4,
+    paddingHorizontal: 2,
     gap: 4,
   },
   activeIndicator: {
     position: 'absolute',
     top: 0,
-    width: 32,
+    width: 28,
     height: 2.5,
     borderRadius: 2,
     backgroundColor: 'transparent',
   },
   tabLabel: {
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 10.5,
+    lineHeight: 14,
     textAlign: 'center',
   },
 });

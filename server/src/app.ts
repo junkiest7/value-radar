@@ -7,6 +7,7 @@ import express from 'express';
 import { z } from 'zod';
 import { config } from './config.js';
 import {
+  getDroppingOdds,
   getFixtures,
   getMatchDetail,
   getSystemStatus,
@@ -27,6 +28,7 @@ const leagueEnum = z.enum([
   'champions_league',
   'europa_league',
   'conference_league',
+  'other',
 ]);
 
 const categoryEnum = z.enum([
@@ -129,7 +131,7 @@ export function createApp() {
           category: categoryEnum.default('all'),
           minEdge: z.coerce.number().min(0).max(100).default(config.defaultMinEdgePct),
           reference: referenceEnum.default('europeAvg'),
-          sort: z.enum(['edge', 'odds', 'kickoff']).default('edge'),
+          sort: z.enum(['diff', 'edge', 'odds', 'kickoff']).default('diff'),
           droppingOnly: z
             .union([z.literal('true'), z.literal('false')])
             .optional()
@@ -146,6 +148,15 @@ export function createApp() {
         sort: parsed.sort,
         droppingOnly: Boolean(parsed.droppingOnly),
       });
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/dropping', async (_req, res, next) => {
+    try {
+      const data = await getDroppingOdds();
       res.json(data);
     } catch (err) {
       next(err);

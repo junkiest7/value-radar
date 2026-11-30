@@ -11,6 +11,7 @@ export interface ValueMetrics {
   evPct: number;
   edgeVsSharpPct: number | null;
   activeValuePct: number;
+  oddsDiff: number;
   kellyQuarterPct: number;
   tier: ValueTier;
   isValue: boolean;
@@ -103,6 +104,7 @@ export function calculateValueMetrics(params: {
       evPct: -100,
       edgeVsSharpPct: null,
       activeValuePct: -100,
+      oddsDiff: 0,
       kellyQuarterPct: 0,
       tier: 'NONE',
       isValue: false,
@@ -143,6 +145,7 @@ export function calculateValueMetrics(params: {
     refOdds = europeAvgOdds;
   }
 
+  const oddsDiff = round2(params.iddaaOdds - refOdds);
   const kellyQuarterPct = computeQuarterKellyPct(params.iddaaOdds, fairProbability);
   const tier = classifyValueTier(activeValuePct);
   const meetsThreshold =
@@ -160,6 +163,7 @@ export function calculateValueMetrics(params: {
     evPct,
     edgeVsSharpPct,
     activeValuePct,
+    oddsDiff,
     kellyQuarterPct,
     tier,
     isValue,

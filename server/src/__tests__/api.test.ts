@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import type {
+  DroppingOddsResponse,
   FixturesResponse,
   MatchDetailResponse,
   RadarResponse,
@@ -57,7 +58,7 @@ describe('Value Radar HTTP API', () => {
     expect(allData.opportunities.length).toBeGreaterThan(valData.opportunities.length);
   });
 
-  it('GET /api/radar filters by category=player_props and minEdge=20', async () => {
+  it('GET /api/radar filters by category=player_props and minEdge=20 and sorts by absolute diff by default', async () => {
     const res = await fetch(`${baseUrl}/api/radar?category=player_props&minEdge=20&date=all`);
     expect(res.status).toBe(200);
     const data = (await res.json()) as RadarResponse;
@@ -65,6 +66,28 @@ describe('Value Radar HTTP API', () => {
     expect(data.opportunities.every((o) => o.category === 'player_props' && o.valuePct >= 20)).toBe(
       true
     );
+    for (let i = 1; i < data.opportunities.length; i++) {
+      expect(data.opportunities[i - 1].oddsDiff).toBeGreaterThanOrEqual(
+        data.opportunities[i].oddsDiff
+      );
+    }
+  });
+
+  it('GET /api/dropping returns main-market pre-match drops sorted by sharpest European drop', async () => {
+    const res = await fetch(`${baseUrl}/api/dropping`);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as DroppingOddsResponse;
+    expect(data.trackedMatchesCount).toBeGreaterThan(0);
+    expect(data.trackedMarketsCount).toBeGreaterThan(0);
+    expect(data.items.every((item) => item.category === 'main' || item.category === 'goals')).toBe(
+      true
+    );
+    expect(data.items.every((item) => item.europeChangePct <= -0.5)).toBe(true);
+    for (let i = 1; i < data.items.length; i++) {
+      expect(data.items[i - 1].europeChangePct).toBeLessThanOrEqual(
+        data.items[i].europeChangePct
+      );
+    }
   });
 
   it('GET /api/matches/nonexistent returns 404', async () => {

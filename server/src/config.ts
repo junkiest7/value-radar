@@ -104,9 +104,44 @@ export const TARGET_LEAGUES: LeagueInfo[] = [
   },
 ];
 
-export const LEAGUE_BY_CODE: Record<LeagueCode, LeagueInfo> = Object.fromEntries(
-  TARGET_LEAGUES.map((l) => [l.code, l])
-) as Record<LeagueCode, LeagueInfo>;
+export const OTHER_LEAGUE_INFO: LeagueInfo = {
+  code: 'other',
+  name: 'Dünya Ligleri',
+  shortName: 'Diğer Lig',
+  country: 'Dünya',
+  flag: '🌍',
+  oddsApiKey: 'soccer_other',
+  priority: 99,
+  supportsFreePlayerProps: false,
+};
+
+export const TARGET_LEAGUE_CODES = new Set<LeagueCode>(TARGET_LEAGUES.map((l) => l.code));
+
+export const LEAGUE_BY_CODE: Record<LeagueCode, LeagueInfo> = {
+  ...(Object.fromEntries(TARGET_LEAGUES.map((l) => [l.code, l])) as Record<
+    Exclude<LeagueCode, 'other'>,
+    LeagueInfo
+  >),
+  other: OTHER_LEAGUE_INFO,
+};
+
+export function resolveLeagueInfo(
+  code: LeagueCode,
+  customName?: string,
+  customCountry?: string,
+  customFlag?: string
+): LeagueInfo {
+  const base = LEAGUE_BY_CODE[code] ?? OTHER_LEAGUE_INFO;
+  if (code !== 'other') return base;
+  const name = customName?.trim() || base.name;
+  return {
+    ...base,
+    name,
+    shortName: name.length > 18 ? `${name.slice(0, 17)}…` : name,
+    country: customCountry?.trim() || base.country,
+    flag: customFlag?.trim() || base.flag,
+  };
+}
 
 export const LEAGUE_BY_ODDS_KEY: Record<string, LeagueInfo> = Object.fromEntries(
   TARGET_LEAGUES.map((l) => [l.oddsApiKey, l])

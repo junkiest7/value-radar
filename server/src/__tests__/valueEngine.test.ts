@@ -315,4 +315,42 @@ describe('RadarService (Fikstür, Maç Detayı, Value Radar)', () => {
     expect(map.get('h2h::home')?.bookmakers[0]?.odds).toBe(2.04);
     expect(map.get('shots_on_target::v_osimhen::1.5::over')?.bookmakers[0]?.odds).toBe(1.4);
   });
+
+  it('OddsTracker yeni büro eklendiğinde sahte düşüş üretmez, ortak büroları karşılaştırır', () => {
+    resetOddsTrackerForTests();
+    const now = new Date().toISOString();
+    trackOddsMovement({
+      id: 'test-match::h2h::home',
+      currentEuropeAvgOdds: 2.2,
+      currentIddaaOdds: 2.3,
+      bookmakers: [
+        { bookmakerKey: 'unibet_kambi', bookmakerName: 'Unibet', isSharp: false, odds: 2.2, updatedAt: now },
+      ],
+    });
+
+    // Pinnacle sonradan 2.00 ile katilsa bile Unibet hala 2.20 oldugu icin sahte dusus olmamali
+    const second = trackOddsMovement({
+      id: 'test-match::h2h::home',
+      currentEuropeAvgOdds: 2.1,
+      currentIddaaOdds: 2.3,
+      bookmakers: [
+        { bookmakerKey: 'unibet_kambi', bookmakerName: 'Unibet', isSharp: false, odds: 2.2, updatedAt: now },
+        { bookmakerKey: 'pinnacle', bookmakerName: 'Pinnacle', isSharp: true, odds: 2.0, updatedAt: now },
+      ],
+    });
+    expect(second?.europeChangePct).toBe(0);
+
+    // Gercek dusus oldugunda (Unibet 2.20 -> 1.98, Pinnacle 2.00 -> 1.80) her ikisi uzerinden -10% algilanir
+    const third = trackOddsMovement({
+      id: 'test-match::h2h::home',
+      currentEuropeAvgOdds: 1.89,
+      currentIddaaOdds: 2.3,
+      bookmakers: [
+        { bookmakerKey: 'unibet_kambi', bookmakerName: 'Unibet', isSharp: false, odds: 1.98, updatedAt: now },
+        { bookmakerKey: 'pinnacle', bookmakerName: 'Pinnacle', isSharp: true, odds: 1.8, updatedAt: now },
+      ],
+    });
+    expect(third?.europeChangePct).toBe(-10);
+    expect(third?.isSharpDrop).toBe(true);
+  });
 });

@@ -12,7 +12,9 @@ const HEADERS = {
   Accept: 'application/json',
 };
 
-const KAMBI_LEAGUE_PATHS: Record<LeagueCode, string> = {
+type TargetLeagueCode = Exclude<LeagueCode, 'other'>;
+
+const KAMBI_LEAGUE_PATHS: Record<TargetLeagueCode, string> = {
   super_lig: 'football/turkey/super_lig',
   premier_league: 'football/england/premier_league',
   la_liga: 'football/spain/la_liga',
@@ -24,7 +26,7 @@ const KAMBI_LEAGUE_PATHS: Record<LeagueCode, string> = {
   conference_league: 'football/conference_league',
 };
 
-const PINNACLE_LEAGUE_IDS: Record<LeagueCode, number> = {
+const PINNACLE_LEAGUE_IDS: Record<TargetLeagueCode, number> = {
   super_lig: 2592,
   premier_league: 1980,
   la_liga: 2196,
@@ -35,6 +37,94 @@ const PINNACLE_LEAGUE_IDS: Record<LeagueCode, number> = {
   europa_league: 2630,
   conference_league: 214101,
 };
+
+const PINNACLE_ID_TO_LEAGUE_CODE = new Map<number, TargetLeagueCode>(
+  (Object.entries(PINNACLE_LEAGUE_IDS) as Array<[TargetLeagueCode, number]>).map(([code, id]) => [
+    id,
+    code,
+  ])
+);
+
+const NON_REAL_FOOTBALL_RE =
+  /(esport|e-?soccer|cyber|virtual|simulated|2x4|2x6|2x5|srl\b|gt leagues|volta|valhalla|h2h gg|battle\s*\()/i;
+
+function isNonRealFootball(text: string): boolean {
+  return NON_REAL_FOOTBALL_RE.test(text);
+}
+
+const COUNTRY_FLAGS: Record<string, string> = {
+  turkey: '🇹🇷',
+  turkiye: '🇹🇷',
+  england: '🏴󠁧󠁢󠁥󠁮󠁧󠁿',
+  spain: '🇪🇸',
+  italy: '🇮🇹',
+  germany: '🇩🇪',
+  france: '🇫🇷',
+  portugal: '🇵🇹',
+  netherlands: '🇳🇱',
+  holland: '🇳🇱',
+  belgium: '🇧🇪',
+  scotland: '🏴󠁧󠁢󠁳󠁣󠁴󠁿',
+  greece: '🇬🇷',
+  austria: '🇦🇹',
+  switzerland: '🇨🇭',
+  norway: '🇳🇴',
+  sweden: '🇸🇪',
+  denmark: '🇩🇰',
+  finland: '🇫🇮',
+  poland: '🇵🇱',
+  romania: '🇷🇴',
+  croatia: '🇭🇷',
+  serbia: '🇷🇸',
+  czech: '🇨🇿',
+  hungary: '🇭🇺',
+  bulgaria: '🇧🇬',
+  slovakia: '🇸🇰',
+  slovenia: '🇸🇮',
+  ukraine: '🇺🇦',
+  russia: '🇷🇺',
+  israel: '🇮🇱',
+  cyprus: '🇨🇾',
+  ireland: '🇮🇪',
+  wales: '🏴󠁧󠁢󠁷󠁬󠁳󠁿',
+  brazil: '🇧🇷',
+  argentina: '🇦🇷',
+  usa: '🇺🇸',
+  'united states': '🇺🇸',
+  mexico: '🇲🇽',
+  colombia: '🇨🇴',
+  chile: '🇨🇱',
+  uruguay: '🇺🇾',
+  peru: '🇵🇪',
+  ecuador: '🇪🇨',
+  japan: '🇯🇵',
+  'south korea': '🇰🇷',
+  korea: '🇰🇷',
+  china: '🇨🇳',
+  australia: '🇦🇺',
+  'saudi arabia': '🇸🇦',
+  saudi: '🇸🇦',
+  egypt: '🇪🇬',
+  morocco: '🇲🇦',
+  algeria: '🇩🇿',
+  tunisia: '🇹🇳',
+  'south africa': '🇿🇦',
+  qatar: '🇶🇦',
+  uae: '🇦🇪',
+  international: '🌍',
+  europe: '🇪🇺',
+  uefa: '🏆',
+  world: '🌍',
+};
+
+function resolveCountryFlag(countryOrLeague?: string): string {
+  if (!countryOrLeague) return '⚽';
+  const lower = countryOrLeague.toLowerCase();
+  for (const [key, flag] of Object.entries(COUNTRY_FLAGS)) {
+    if (lower.includes(key)) return flag;
+  }
+  return '⚽';
+}
 
 interface KambiOutcome {
   label?: string;
@@ -60,6 +150,8 @@ interface KambiEventWrapper {
     awayName?: string;
     start?: string;
     state?: string;
+    group?: string;
+    path?: Array<{ name?: string; englishName?: string }>;
   };
   betOffers?: KambiBetOffer[];
 }
@@ -68,7 +160,13 @@ interface PinnacleMatchup {
   id: number;
   type?: string;
   parentId?: number | null;
+  isLive?: boolean;
   startTime?: string;
+  league?: {
+    id?: number;
+    name?: string;
+    group?: string;
+  };
   participants?: Array<{ alignment?: string; name?: string }>;
 }
 
@@ -399,7 +497,39 @@ export function ingestKambiBetOffers(
   }
 }
 
-async function fetchKambiLeagueEvents(leagueCode: LeagueCode): Promise<EuropeLiveEvent[]> {
+function parseKambiEventItem(
+  item: KambiEventWrapper,
+  forcedLeagueCode: LeagueCode | null,
+  now: string
+): EuropeLiveEvent | null {
+  const ev = item.event;
+  if (!ev?.id || !ev.homeName || !ev.awayName || !ev.start) return null;
+  if (ev.state && ev.state !== 'NOT_STARTED') return null;
+
+  const pathNames = (ev.path ?? []).map((p) => p.englishName ?? p.name ?? '').filter(Boolean);
+  const fullContext = `${pathNames.join(' ')} ${ev.group ?? ''} ${ev.homeName} ${ev.awayName}`;
+  if (isNonRealFootball(fullContext)) return null;
+
+  const country = pathNames.length >= 2 ? pathNames[1] : undefined;
+  const leagueName = ev.group || pathNames[pathNames.length - 1] || undefined;
+
+  const offersByCanonicalKey: EuropeLiveEvent['offersByCanonicalKey'] = new Map();
+  ingestKambiBetOffers(offersByCanonicalKey, ev.homeName, ev.awayName, item.betOffers ?? [], now);
+
+  return {
+    id: `kambi_${ev.id}`,
+    leagueCode: forcedLeagueCode ?? 'other',
+    leagueName,
+    leagueCountry: country,
+    leagueFlag: resolveCountryFlag(`${country ?? ''} ${leagueName ?? ''}`),
+    homeTeam: ev.homeName,
+    awayTeam: ev.awayName,
+    kickoffAt: ev.start,
+    offersByCanonicalKey,
+  };
+}
+
+async function fetchKambiLeagueEvents(leagueCode: TargetLeagueCode): Promise<EuropeLiveEvent[]> {
   const path = KAMBI_LEAGUE_PATHS[leagueCode];
   const url = `https://eu-offering-api.kambicdn.com/offering/v2018/ub/listView/${path}.json?lang=en_GB&market=GB&client_id=2&channel_id=1&useCombined=true`;
   const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(7000) });
@@ -410,33 +540,40 @@ async function fetchKambiLeagueEvents(leagueCode: LeagueCode): Promise<EuropeLiv
   const out: EuropeLiveEvent[] = [];
 
   for (const item of data.events ?? []) {
-    const ev = item.event;
-    if (!ev?.id || !ev.homeName || !ev.awayName || !ev.start) continue;
-    const offersByCanonicalKey: EuropeLiveEvent['offersByCanonicalKey'] = new Map();
-    ingestKambiBetOffers(offersByCanonicalKey, ev.homeName, ev.awayName, item.betOffers ?? [], now);
-
-    out.push({
-      id: `kambi_${ev.id}`,
-      leagueCode,
-      homeTeam: ev.homeName,
-      awayTeam: ev.awayName,
-      kickoffAt: ev.start,
-      offersByCanonicalKey,
-    });
+    const parsed = parseKambiEventItem(item, leagueCode, now);
+    if (parsed) out.push(parsed);
   }
   return out;
 }
 
-async function fetchPinnacleLeagueEvents(leagueCode: LeagueCode): Promise<EuropeLiveEvent[]> {
-  const leagueId = PINNACLE_LEAGUE_IDS[leagueCode];
+async function fetchKambiAllFootballEvents(): Promise<EuropeLiveEvent[]> {
+  const url =
+    'https://eu-offering-api.kambicdn.com/offering/v2018/ub/listView/football/all/all/all/matches.json?lang=en_GB&market=GB&client_id=2&channel_id=1&useCombined=true';
+  const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(8000) });
+  if (!res.ok) return [];
+
+  const data = (await res.json()) as { events?: KambiEventWrapper[] };
+  const now = new Date().toISOString();
+  const out: EuropeLiveEvent[] = [];
+
+  for (const item of data.events ?? []) {
+    const parsed = parseKambiEventItem(item, null, now);
+    if (parsed && parsed.offersByCanonicalKey.size > 0) {
+      out.push(parsed);
+    }
+  }
+  return out;
+}
+
+async function fetchPinnacleAllFootballEvents(): Promise<EuropeLiveEvent[]> {
   const [matchupsRes, marketsRes] = await Promise.all([
-    fetch(`https://guest.api.arcadia.pinnacle.com/0.1/leagues/${leagueId}/matchups`, {
+    fetch('https://guest.api.arcadia.pinnacle.com/0.1/sports/29/matchups?withSpecials=false', {
       headers: HEADERS,
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(10000),
     }),
-    fetch(`https://guest.api.arcadia.pinnacle.com/0.1/leagues/${leagueId}/markets/straight`, {
+    fetch('https://guest.api.arcadia.pinnacle.com/0.1/sports/29/markets/straight', {
       headers: HEADERS,
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(10000),
     }),
   ]);
   if (!matchupsRes.ok || !marketsRes.ok) return [];
@@ -456,10 +593,18 @@ async function fetchPinnacleLeagueEvents(leagueCode: LeagueCode): Promise<Europe
 
   const out: EuropeLiveEvent[] = [];
   for (const mu of matchups) {
-    if (mu.type !== 'matchup' || mu.parentId) continue;
+    if (mu.type !== 'matchup' || mu.parentId || mu.isLive) continue;
     const home = mu.participants?.find((p) => p.alignment === 'home')?.name;
     const away = mu.participants?.find((p) => p.alignment === 'away')?.name;
     if (!home || !away || !mu.startTime) continue;
+
+    const rawLeagueName = mu.league?.name ?? '';
+    const rawLeagueGroup = mu.league?.group ?? '';
+    if (isNonRealFootball(`${rawLeagueName} ${rawLeagueGroup} ${home} ${away}`)) continue;
+
+    const leagueCode: LeagueCode =
+      (mu.league?.id !== undefined ? PINNACLE_ID_TO_LEAGUE_CODE.get(mu.league.id) : undefined) ??
+      'other';
 
     const offersByCanonicalKey: EuropeLiveEvent['offersByCanonicalKey'] = new Map();
     const muMarkets = marketsByMatchup.get(mu.id) ?? [];
@@ -563,6 +708,9 @@ async function fetchPinnacleLeagueEvents(leagueCode: LeagueCode): Promise<Europe
       out.push({
         id: `pin_${mu.id}`,
         leagueCode,
+        leagueName: rawLeagueName || undefined,
+        leagueCountry: rawLeagueGroup || undefined,
+        leagueFlag: resolveCountryFlag(`${rawLeagueGroup} ${rawLeagueName}`),
         homeTeam: home,
         awayTeam: away,
         kickoffAt: mu.startTime,
@@ -573,8 +721,15 @@ async function fetchPinnacleLeagueEvents(leagueCode: LeagueCode): Promise<Europe
   return out;
 }
 
+let inFlightUnlimited: Promise<{
+  events: EuropeLiveEvent[];
+  status: 'live' | 'demo';
+  lastSyncAt: string;
+  note: string;
+}> | null = null;
+
 /**
- * Unibet (Kambi EU) + Pinnacle (Sharp EU) sinirsiz, API anahtarsiz Avrupa oranlarini ceker
+ * Unibet (Kambi EU) + Pinnacle (Sharp EU) sinirsiz, API anahtarsiz TUM DUNYA futbol oranlarini ceker
  * ve ayni maclari birlestirerek coklu buro ortalamasi + keskin (Sharp) Pinnacle orani sunar.
  */
 export async function fetchUnlimitedEuropeEvents(): Promise<{
@@ -602,58 +757,102 @@ export async function fetchUnlimitedEuropeEvents(): Promise<{
     };
   }
 
-  const leagueCodes = Object.keys(KAMBI_LEAGUE_PATHS) as LeagueCode[];
-  const [kambiLists, pinnacleLists] = await Promise.all([
-    Promise.all(leagueCodes.map((c) => fetchKambiLeagueEvents(c).catch(() => []))),
-    Promise.all(leagueCodes.map((c) => fetchPinnacleLeagueEvents(c).catch(() => []))),
-  ]);
-
-  const kambiEvents = kambiLists.flat();
-  const pinnacleEvents = pinnacleLists.flat();
-  const merged: EuropeLiveEvent[] = [...kambiEvents];
-
-  // Pinnacle (Sharp) oranlarini eslesen Kambi maclarina ekle; eslesmeyenleri yeni mac olarak ekle
-  const MAX_DIFF_MS = 18 * 60 * 60 * 1000;
-  for (const pinEv of pinnacleEvents) {
-    const pinMs = new Date(pinEv.kickoffAt).getTime();
-    const target = merged.find(
-      (ev) =>
-        ev.leagueCode === pinEv.leagueCode &&
-        teamsMatch(ev.homeTeam, pinEv.homeTeam) &&
-        teamsMatch(ev.awayTeam, pinEv.awayTeam) &&
-        Math.abs(new Date(ev.kickoffAt).getTime() - pinMs) <= MAX_DIFF_MS
-    );
-
-    if (target) {
-      for (const [key, pinOffer] of pinEv.offersByCanonicalKey.entries()) {
-        for (const bm of pinOffer.bookmakers) {
-          pushOfferBookmaker(target.offersByCanonicalKey, key, pinOffer, bm);
-        }
-      }
-    } else {
-      merged.push(pinEv);
-    }
+  if (inFlightUnlimited) {
+    return inFlightUnlimited;
   }
 
-  const note =
-    merged.length > 0
-      ? `Unibet (Kambi EU) + Pinnacle (Sharp) sınırsız canlı besleme (${merged.length} maç, 9 lig · kota limiti yok).`
-      : 'Avrupa canlı beslemesi geçici olarak boş döndü.';
+  inFlightUnlimited = (async () => {
+    try {
+      const targetLeagueCodes = Object.keys(KAMBI_LEAGUE_PATHS) as TargetLeagueCode[];
+      const [kambiTargetLists, kambiGlobalEvents, pinnacleEvents] = await Promise.all([
+        Promise.all(targetLeagueCodes.map((c) => fetchKambiLeagueEvents(c).catch(() => []))),
+        fetchKambiAllFootballEvents().catch(() => []),
+        fetchPinnacleAllFootballEvents().catch(() => []),
+      ]);
 
-  listCache = {
-    events: merged,
-    fetchedAt: now,
-    kambiCount: kambiEvents.length,
-    pinnacleCount: pinnacleEvents.length,
-    note,
-  };
+      // Kambi event'lerini deduplicate et (9 hedef lig varsa oncelikli lig kodunu koru)
+      const kambiById = new Map<string, EuropeLiveEvent>();
+      for (const ev of kambiTargetLists.flat()) {
+        kambiById.set(ev.id, ev);
+      }
+      for (const ev of kambiGlobalEvents) {
+        if (!kambiById.has(ev.id)) {
+          kambiById.set(ev.id, ev);
+        }
+      }
 
-  return {
-    events: merged,
-    status: merged.length > 0 ? 'live' : 'demo',
-    lastSyncAt: new Date(now).toISOString(),
-    note,
-  };
+      const kambiEvents = Array.from(kambiById.values());
+      const merged: EuropeLiveEvent[] = [...kambiEvents];
+
+      // Pinnacle (Sharp) oranlarini eslesen Kambi maclarina ekle; eslesmeyenleri yeni mac olarak ekle
+      const MAX_DIFF_MS = 18 * 60 * 60 * 1000;
+      for (const pinEv of pinnacleEvents) {
+        const pinMs = new Date(pinEv.kickoffAt).getTime();
+        const target = merged.find(
+          (ev) =>
+            teamsMatch(ev.homeTeam, pinEv.homeTeam) &&
+            teamsMatch(ev.awayTeam, pinEv.awayTeam) &&
+            Math.abs(new Date(ev.kickoffAt).getTime() - pinMs) <= MAX_DIFF_MS
+        );
+
+        if (target) {
+          if (target.leagueCode === 'other' && pinEv.leagueCode !== 'other') {
+            target.leagueCode = pinEv.leagueCode;
+          }
+          if (!target.leagueName && pinEv.leagueName) {
+            target.leagueName = pinEv.leagueName;
+          }
+          if (!target.leagueCountry && pinEv.leagueCountry) {
+            target.leagueCountry = pinEv.leagueCountry;
+          }
+          if ((!target.leagueFlag || target.leagueFlag === '⚽') && pinEv.leagueFlag) {
+            target.leagueFlag = pinEv.leagueFlag;
+          }
+          for (const [key, pinOffer] of pinEv.offersByCanonicalKey.entries()) {
+            for (const bm of pinOffer.bookmakers) {
+              pushOfferBookmaker(target.offersByCanonicalKey, key, pinOffer, bm);
+            }
+          }
+        } else {
+          merged.push(pinEv);
+        }
+      }
+
+      if (merged.length === 0 && listCache && listCache.events.length > 0 && Date.now() - listCache.fetchedAt < 15 * 60 * 1000) {
+        return {
+          events: listCache.events,
+          status: 'live' as const,
+          lastSyncAt: new Date(listCache.fetchedAt).toISOString(),
+          note: listCache.note,
+        };
+      }
+
+      const syncedAt = Date.now();
+      const note =
+        merged.length > 0
+          ? `Unibet (Kambi EU) + Pinnacle (Sharp) sınırsız canlı besleme (${merged.length} dünya maçı · kota limiti yok).`
+          : 'Avrupa canlı beslemesi geçici olarak boş döndü.';
+
+      listCache = {
+        events: merged,
+        fetchedAt: syncedAt,
+        kambiCount: kambiEvents.length,
+        pinnacleCount: pinnacleEvents.length,
+        note,
+      };
+
+      return {
+        events: merged,
+        status: merged.length > 0 ? ('live' as const) : ('demo' as const),
+        lastSyncAt: new Date(syncedAt).toISOString(),
+        note,
+      };
+    } finally {
+      inFlightUnlimited = null;
+    }
+  })();
+
+  return inFlightUnlimited;
 }
 
 /**

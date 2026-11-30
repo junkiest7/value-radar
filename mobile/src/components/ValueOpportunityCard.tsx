@@ -15,12 +15,14 @@ import {
 interface Props {
   item: ValueOpportunity;
   showMatchHeader?: boolean;
+  highlightMode?: 'pct' | 'diff';
   onPressMatch?: (matchId: string) => void;
 }
 
 export function ValueOpportunityCard({
   item,
   showMatchHeader = false,
+  highlightMode = 'pct',
   onPressMatch,
 }: Props) {
   const [expanded, setExpanded] = useState(false);
@@ -31,6 +33,10 @@ export function ValueOpportunityCard({
   const catMeta = getCategoryMeta(colors)[item.category];
   const movement = item.oddsMovement;
   const form = item.playerForm;
+  const displayOddsDiff =
+    typeof item.oddsDiff === 'number'
+      ? item.oddsDiff
+      : Math.max(0, item.iddaaOdds - item.europeAvgOdds);
 
   const toggleExpand = () => {
     Haptics.selectionAsync().catch(() => {});
@@ -58,7 +64,7 @@ export function ValueOpportunityCard({
         !item.isValue && styles.cardMuted,
       ]}
     >
-      {/* Radar sekmesinde mac basligi gosterilir */}
+      {/* Radar sekmesinde lig + mac basligi gosterilir */}
       {showMatchHeader && (
         <Pressable
           onPress={(e) => {
@@ -72,9 +78,14 @@ export function ValueOpportunityCard({
         >
           <View style={styles.matchHeaderLeft}>
             <Text style={styles.flag}>{item.leagueFlag}</Text>
-            <Text style={styles.matchTitle} numberOfLines={1}>
-              {item.homeTeam} – {item.awayTeam}
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.leagueSubTitle} numberOfLines={1}>
+                {item.leagueName}
+              </Text>
+              <Text style={styles.matchTitle} numberOfLines={1}>
+                {item.homeTeam} – {item.awayTeam}
+              </Text>
+            </View>
           </View>
           <View style={styles.matchHeaderRight}>
             {item.matchStatus === 'LIVE' ? (
@@ -92,7 +103,7 @@ export function ValueOpportunityCard({
         </Pressable>
       )}
 
-      {/* Ust rozetler: Kategori + Deger Rozeti */}
+      {/* Ust rozetler: Kategori + Deger / Fark Rozeti */}
       <View style={styles.topRow}>
         <View style={styles.tagGroup}>
           <View style={[styles.catBadge, { borderColor: `${catMeta.color}55` }]}>
@@ -112,7 +123,9 @@ export function ValueOpportunityCard({
           ]}
         >
           <Text style={[styles.valueBadgeText, { color: tier.text }]}>
-            {tier.icon} {formatSignedPct(item.valuePct)}
+            {highlightMode === 'diff'
+              ? `${tier.icon} +${formatOdds(Math.max(0, displayOddsDiff))} fark`
+              : `${tier.icon} ${formatSignedPct(item.valuePct)}`}
           </Text>
         </View>
       </View>
@@ -362,8 +375,14 @@ const createStyles = (colors: ThemeColors) =>
       marginRight: 8,
     },
     flag: {
-      fontSize: 14,
-      marginRight: 6,
+      fontSize: 16,
+      marginRight: 8,
+    },
+    leagueSubTitle: {
+      color: colors.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+      marginBottom: 1,
     },
     matchTitle: {
       color: colors.textPrimary,

@@ -7,7 +7,8 @@ export type LeagueCode =
   | 'ligue_1'
   | 'champions_league'
   | 'europa_league'
-  | 'conference_league';
+  | 'conference_league'
+  | 'other';
 
 export interface LeagueInfo {
   code: LeagueCode;
@@ -96,6 +97,8 @@ export interface ValueOpportunity {
   fairOdds: number;
   fairProbability: number;
 
+  /** Secili referansa gore mutlak oran farki (orn. 5.50 - 4.00 = +1.50) */
+  oddsDiff: number;
   /** Secili referansa gore aktif yuzde deger (orn. +36.4) */
   valuePct: number;
   /** Avrupa ortalamasina gore ham oran farki yuzdesi */
@@ -192,6 +195,57 @@ export interface RadarResponse {
   avgValuePct: number;
   topValuePct: number;
   opportunities: ValueOpportunity[];
+  sourceStatus: DataSourceStatus;
+}
+
+export interface DroppingOddsItem {
+  id: string;
+  matchId: string;
+  leagueCode: LeagueCode;
+  leagueName: string;
+  leagueFlag: string;
+  homeTeam: string;
+  awayTeam: string;
+  kickoffAt: string;
+  matchStatus: MatchStatus;
+
+  category: MarketCategory;
+  marketKey: string;
+  marketLabelTr: string;
+  selectionLabelTr: string;
+  europeMarketLabel: string;
+
+  openingEuropeAvgOdds: number;
+  currentEuropeAvgOdds: number;
+  /** Ornek: -18.5 (Avrupa orani %18.5 dustu) */
+  europeChangePct: number;
+  /** Ornek: -0.45 (Avrupa orani 0.45 dustu) */
+  europeDiff: number;
+
+  iddaaOdds: number;
+  openingIddaaOdds: number;
+  iddaaChangePct: number;
+  /** Iddaa orani guncel Avrupa ortalamasinin ustundeyse true */
+  isIddaaHigher: boolean;
+  /** Iddaa - Avrupa farki (orn. +0.35) */
+  iddaaOddsDiff: number;
+  isSharpDrop: boolean;
+
+  bookmakers: BookmakerOdd[];
+  bookmakerCount: number;
+  iddaaMatchCode?: string;
+  trackedSince: string;
+  dataMode: 'live' | 'hybrid' | 'demo';
+  updatedAt: string;
+}
+
+export interface DroppingOddsResponse {
+  totalCount: number;
+  sharpDropCount: number;
+  trackedMatchesCount: number;
+  trackedMarketsCount: number;
+  trackingStartedAt: string;
+  items: DroppingOddsItem[];
   sourceStatus: DataSourceStatus;
 }
 

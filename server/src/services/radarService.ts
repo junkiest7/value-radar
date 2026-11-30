@@ -1,6 +1,12 @@
-import { LEAGUE_BY_CODE, TARGET_LEAGUES } from '../config.js';
+import {
+  config,
+  LEAGUE_BY_CODE,
+  resolveLeagueInfo,
+  TARGET_LEAGUE_CODES,
+  TARGET_LEAGUES,
+} from '../config.js';
 import { normalizeText, teamsMatch } from '../engine/normalize.js';
-import { trackOddsMovement } from '../engine/oddsTracker.js';
+import { getOddsTrackingMeta, trackOddsMovement } from '../engine/oddsTracker.js';
 import { getPlayerFormSummary } from '../engine/playerFormEngine.js';
 import { calculateValueMetrics } from '../engine/valueCalculator.js';
 import {
@@ -29,6 +35,8 @@ import type {
 } from '../providers/types.js';
 import type {
   DataSourceStatus,
+  DroppingOddsItem,
+  DroppingOddsResponse,
   FixtureLeagueGroup,
   FixturesResponse,
   FixtureSummary,
@@ -41,6 +49,7 @@ import type {
 } from '../types/shared.js';
 
 const MAX_KICKOFF_DIFF_MS = 18 * 60 * 60 * 1000;
+const MAIN_DROPPING_CATEGORIES = new Set<MarketCategory>(['main', 'goals']);
 
 function toIstanbulDateKey(iso: string): string {
   try {
@@ -296,6 +305,9 @@ function buildBundleFromEuropeEvent(
   return {
     id: euEv.id,
     leagueCode: euEv.leagueCode,
+    leagueName: euEv.leagueName,
+    leagueCountry: euEv.leagueCountry,
+    leagueFlag: euEv.leagueFlag,
     homeTeam: euEv.homeTeam,
     awayTeam: euEv.awayTeam,
     homeShort: makeShortCode(euEv.homeTeam),
@@ -316,7 +328,12 @@ function evaluateBundleOpportunities(
   reference: ReferenceMode,
   minEdge: number
 ): ValueOpportunity[] {
-  const league = LEAGUE_BY_CODE[bundle.leagueCode];
+  const league = resolveLeagueInfo(
+    bundle.leagueCode,
+    bundle.leagueName,
+    bundle.leagueCountry,
+    bundle.leagueFlag
+  );
 
   return bundle.offers.map((offer) => {
     const metrics = calculateValueMetrics({
@@ -330,6 +347,7 @@ function evaluateBundleOpportunities(
       id,
       currentEuropeAvgOdds: metrics.europeAvgOdds,
       currentIddaaOdds: offer.iddaaOdds,
+      bookmakers: offer.bookmakers,
       seedOpeningEuropeAvg: offer.openingEuropeAvgOdds,
       seedOpeningIddaa: offer.openingIddaaOdds,
     });
@@ -372,6 +390,7 @@ function evaluateBundleOpportunities(
       fairOdds: metrics.fairOdds,
       fairProbability: metrics.fairProbability,
 
+      oddsDiff: metrics.oddsDiff,
       valuePct: metrics.activeValuePct,
       edgeVsEuropeAvgPct: metrics.edgeVsEuropeAvgPct,
       evPct: metrics.evPct,
@@ -398,7 +417,12 @@ function toFixtureSummary(
   bundle: RawMatchBundle,
   opportunities: ValueOpportunity[]
 ): FixtureSummary {
-  const league = LEAGUE_BY_CODE[bundle.leagueCode];
+  const league = resolveLeagueInfo(
+    bundle.leagueCode,
+    bundle.leagueName,
+    bundle.leagueCountry,
+    bundle.leagueFlag
+  );
   const valueOpps = opportunities
     .filter((o) => o.isValue)
     .sort((a, b) => b.valuePct - a.valuePct);
@@ -456,8 +480,9 @@ export async function getFixtures(params: {
   const baseDates = getAvailableDateKeys();
   const todayKey = baseDates[0].date;
 
+  // Fikstur sekmesi 9 ana lig kapsaminda kalir (Value Radar ve Dusenler tum dunya liglerini tarar)
   const evaluatedAll = bundles
-    .filter((b) => b.dateKey >= todayKey)
+    .filter((b) => b.dateKey >= todayKey && TARGET_LEAGUE_CODES.has(b.leagueCode))
     .map((b) => ({
       bundle: b,
       opps: evaluateBundleOpportunities(b, params.reference, params.minEdge),
@@ -506,8 +531,14 @@ export async function getFixtures(params: {
       return false;
     }
     if (q) {
+      const league = resolveLeagueInfo(
+        bundle.leagueCode,
+        bundle.leagueName,
+        bundle.leagueCountry,
+        bundle.leagueFlag
+      );
       const hay = normalizeText(
-        `${bundle.homeTeam} ${bundle.awayTeam} ${LEAGUE_BY_CODE[bundle.leagueCode].name} ${opps
+        `${bundle.homeTeam} ${bundle.awayTeam} ${league.name} ${opps
           .map((o) => o.playerName ?? '')
           .join(' ')}`
       );
@@ -556,7 +587,12 @@ async function enrichBundleDeep(
     return bundle;
   }
 
-  const league = LEAGUE_BY_CODE[bundle.leagueCode];
+  const league = resolveLeagueInfo(
+    bundle.leagueCode,
+    bundle.leagueName,
+    bundle.leagueCountry,
+    bundle.leagueFlag
+  );
   const deepEuPromise = bundle.id.startsWith('kambi_')
     ? fetchKambiEventDeepMarkets(
         bundle.id,
@@ -565,7 +601,9 @@ async function enrichBundleDeep(
         bundle.awayTeam,
         bundle.kickoffAt
       )
-    : fetchEuropeEventDeepMarkets(bundle.leagueCode, bundle.id, league.supportsFreePlayerProps);
+    : bundle.leagueCode !== 'other'
+    ? fetchEuropeEventDeepMarkets(bundle.leagueCode, bundle.id, league.supportsFreePlayerProps)
+    : Promise.resolve(null);
 
   const [deepEu, deepIddaa] = await Promise.all([
     deepEuPromise,
@@ -656,19 +694,15 @@ export async function getValueRadar(params: {
   category?: MarketCategory | 'all';
   minEdge: number;
   reference: ReferenceMode;
-  sort: 'edge' | 'odds' | 'kickoff';
+  sort: 'diff' | 'edge' | 'odds' | 'kickoff';
   droppingOnly?: boolean;
 }): Promise<RadarResponse> {
   const { bundles, europeEvents, sourceStatus } = await loadMergedBundles();
   const baseDates = getAvailableDateKeys();
   const todayKey = baseDates[0].date;
 
-  // Bugun seciliyse ama canli bultende bugun mac yoksa tum yaklasan bulteni tara
-  let selectedDate = params.date;
-  if (!selectedDate) {
-    const hasToday = bundles.some((b) => b.dateKey === todayKey);
-    selectedDate = hasToday ? todayKey : 'all';
-  }
+  // Varsayilan kapsam: tum yaklasan dunya bulteni (lig ve tarih kisiti olmadan)
+  const selectedDate = params.date ?? 'all';
 
   const candidateBundles = bundles.filter((bundle) => {
     if (bundle.dateKey < todayKey) return false;
@@ -677,15 +711,22 @@ export async function getValueRadar(params: {
     return true;
   });
 
-  // Sinirsiz Kambi + Iddaa modunda ilk 15 macin derin marketlerini (oyuncu, korner, alt/ust, KG) paralel tara
-  const enrichedBundles =
-    sourceStatus.europe.provider === 'kambi-pinnacle'
-      ? await Promise.all(
-          candidateBundles.map((b, idx) =>
-            idx < 15 ? enrichBundleDeep(b, europeEvents, sourceStatus) : Promise.resolve(b)
-          )
-        )
-      : candidateBundles;
+  // Sinirsiz Kambi + Iddaa modunda en yakin 20 Kambi macinin derin marketlerini (oyuncu, korner, alt/ust, KG) paralel tara
+  let enrichedBundles = candidateBundles;
+  if (sourceStatus.europe.provider === 'kambi-pinnacle') {
+    const kambiIdsToEnrich = new Set(
+      candidateBundles
+        .filter((b) => b.id.startsWith('kambi_') && Boolean(b.iddaaEventId))
+        .sort((a, b) => a.kickoffAt.localeCompare(b.kickoffAt))
+        .slice(0, 20)
+        .map((b) => b.id)
+    );
+    enrichedBundles = await Promise.all(
+      candidateBundles.map((b) =>
+        kambiIdsToEnrich.has(b.id) ? enrichBundleDeep(b, europeEvents, sourceStatus) : Promise.resolve(b)
+      )
+    );
+  }
 
   const opportunities: ValueOpportunity[] = [];
   for (const bundle of enrichedBundles) {
@@ -702,7 +743,9 @@ export async function getValueRadar(params: {
     }
   }
 
-  if (params.sort === 'odds') {
+  if (params.sort === 'diff') {
+    opportunities.sort((a, b) => b.oddsDiff - a.oddsDiff || b.valuePct - a.valuePct);
+  } else if (params.sort === 'odds') {
     opportunities.sort((a, b) => b.iddaaOdds - a.iddaaOdds);
   } else if (params.sort === 'kickoff') {
     opportunities.sort((a, b) => a.kickoffAt.localeCompare(b.kickoffAt));
@@ -730,4 +773,145 @@ export async function getValueRadar(params: {
     opportunities,
     sourceStatus,
   };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Lig farketmeksizin, Iddaa bulteninde bulunan tum baslamamis (mac onu) dunya maclarinda
+ * Avrupa ana marketlerindeki (MS 1X2, Alt/Ust, KG Var/Yok, Cifte Sans) en sert dususleri siralar.
+ */
+export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
+  const { bundles, sourceStatus } = await loadMergedBundles();
+  const baseDates = getAvailableDateKeys();
+  const todayKey = baseDates[0].date;
+
+  const eligibleBundles = bundles.filter(
+    (b) => b.dateKey >= todayKey && b.status === 'NS' && b.offers.length > 0
+  );
+
+  let trackedMarketsCount = 0;
+  const items: DroppingOddsItem[] = [];
+
+  for (const bundle of eligibleBundles) {
+    const league = resolveLeagueInfo(
+      bundle.leagueCode,
+      bundle.leagueName,
+      bundle.leagueCountry,
+      bundle.leagueFlag
+    );
+
+    for (const offer of bundle.offers) {
+      if (!MAIN_DROPPING_CATEGORIES.has(offer.category)) continue;
+      if (offer.iddaaOdds <= 1.01 || offer.bookmakers.length === 0) continue;
+
+      const metrics = calculateValueMetrics({
+        iddaaOdds: offer.iddaaOdds,
+        bookmakers: offer.bookmakers,
+        reference: 'europeAvg',
+        minEdgePct: 0,
+      });
+      if (metrics.europeAvgOdds <= 1.01) continue;
+
+      trackedMarketsCount += 1;
+
+      const id = `${bundle.id}::${offer.canonicalKey}`;
+      const movement = trackOddsMovement({
+        id,
+        currentEuropeAvgOdds: metrics.europeAvgOdds,
+        currentIddaaOdds: offer.iddaaOdds,
+        bookmakers: offer.bookmakers,
+        seedOpeningEuropeAvg: offer.openingEuropeAvgOdds,
+        seedOpeningIddaa: offer.openingIddaaOdds,
+      });
+
+      if (!movement || movement.europeChangePct > -0.5) continue;
+
+      const europeDiff = round2(movement.currentEuropeAvgOdds - movement.openingEuropeAvgOdds);
+      const iddaaOddsDiff = round2(offer.iddaaOdds - movement.currentEuropeAvgOdds);
+
+      items.push({
+        id,
+        matchId: bundle.id,
+        leagueCode: bundle.leagueCode,
+        leagueName: league.name,
+        leagueFlag: league.flag,
+        homeTeam: bundle.homeTeam,
+        awayTeam: bundle.awayTeam,
+        kickoffAt: bundle.kickoffAt,
+        matchStatus: bundle.status,
+
+        category: offer.category,
+        marketKey: offer.marketKey,
+        marketLabelTr: offer.marketLabelTr,
+        selectionLabelTr: offer.selectionLabelTr,
+        europeMarketLabel: offer.europeMarketLabel,
+
+        openingEuropeAvgOdds: movement.openingEuropeAvgOdds,
+        currentEuropeAvgOdds: movement.currentEuropeAvgOdds,
+        europeChangePct: movement.europeChangePct,
+        europeDiff,
+
+        iddaaOdds: offer.iddaaOdds,
+        openingIddaaOdds: movement.openingIddaaOdds,
+        iddaaChangePct: movement.iddaaChangePct,
+        isIddaaHigher: offer.iddaaOdds > movement.currentEuropeAvgOdds,
+        iddaaOddsDiff,
+        isSharpDrop: movement.europeChangePct <= -8,
+
+        bookmakers: [...offer.bookmakers].sort((a, b) => a.odds - b.odds),
+        bookmakerCount: offer.bookmakers.length,
+        iddaaMatchCode: bundle.iddaaMatchCode,
+        trackedSince: movement.trackedSince,
+        dataMode: offer.dataMode,
+        updatedAt: offer.updatedAt,
+      });
+    }
+  }
+
+  // En sert Avrupa dususunden en hafife dogru sirala (orn. -24.5% -> -14.0% -> -2.1%)
+  items.sort((a, b) => a.europeChangePct - b.europeChangePct || a.europeDiff - b.europeDiff);
+
+  const meta = getOddsTrackingMeta();
+
+  return {
+    totalCount: items.length,
+    sharpDropCount: items.filter((i) => i.isSharpDrop).length,
+    trackedMatchesCount: eligibleBundles.length,
+    trackedMarketsCount,
+    trackingStartedAt: meta.trackingStartedAt,
+    items,
+    sourceStatus,
+  };
+}
+
+let pollTimer: NodeJS.Timeout | null = null;
+
+/**
+ * Sunucu ayakta oldugu surece arka planda periyodik olarak tum dunya maclarinin
+ * acilis ve guncel Avrupa oranlarini kaydederek gercek oran dususlerini yakalar.
+ */
+export function startBackgroundOddsPolling(onError?: (err: unknown) => void): void {
+  if (pollTimer) return;
+  if (!config.europeLiveEnabled && !config.iddaaLiveEnabled) return;
+
+  const run = async () => {
+    try {
+      await getDroppingOdds();
+    } catch (err) {
+      onError?.(err);
+    }
+  };
+
+  setTimeout(() => {
+    void run();
+  }, 2500);
+
+  const intervalMs = Math.max(60_000, config.oddsCacheTtlMs + 5000);
+  pollTimer = setInterval(() => {
+    void run();
+  }, intervalMs);
+  pollTimer.unref?.();
 }

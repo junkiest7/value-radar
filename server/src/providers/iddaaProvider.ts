@@ -22,6 +22,12 @@ const HEADERS = {
 };
 
 let cache: IddaaCache | null = null;
+let inFlightFetch: Promise<{
+  events: IddaaLiveEvent[];
+  status: 'live' | 'fallback_demo';
+  lastSyncAt: string;
+  note?: string;
+}> | null = null;
 const detailCache = new Map<string, { markets: IddaaLiveEvent['markets']; fetchedAt: number }>();
 
 /**
@@ -36,7 +42,8 @@ export async function fetchIddaaLiveEvents(): Promise<{
   note?: string;
 }> {
   const now = Date.now();
-  if (cache && now - cache.fetchedAt < config.oddsCacheTtlMs) {
+  const effectiveTtl = cache?.status === 'live' ? config.oddsCacheTtlMs : 15_000;
+  if (cache && now - cache.fetchedAt < effectiveTtl) {
     return {
       events: cache.events,
       status: cache.status,
@@ -51,58 +58,93 @@ export async function fetchIddaaLiveEvents(): Promise<{
     return { events: [], status: 'fallback_demo', lastSyncAt: new Date(now).toISOString(), note };
   }
 
-  try {
-    const res = await fetch(
-      'https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0',
-      {
-        headers: HEADERS,
-        signal: AbortSignal.timeout(6000),
+  if (inFlightFetch) {
+    return inFlightFetch;
+  }
+
+  const promise = (async (): Promise<{
+    events: IddaaLiveEvent[];
+    status: 'live' | 'fallback_demo';
+    lastSyncAt: string;
+    note?: string;
+  }> => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(
+          'https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0',
+          {
+            headers: HEADERS,
+            signal: AbortSignal.timeout(10000),
+          }
+        );
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const payload = (await res.json()) as {
+          data?: { events?: Array<Record<string, unknown>> };
+        };
+        const rawEvents = payload?.data?.events ?? [];
+        if (!Array.isArray(rawEvents) || rawEvents.length === 0) {
+          throw new Error('Boş bülten yanıtı');
+        }
+
+        const parsed: IddaaLiveEvent[] = rawEvents
+          .map((ev) => parseIddaaEvent(ev))
+          .filter((e): e is IddaaLiveEvent => e !== null);
+
+        const syncedAt = Date.now();
+        cache = {
+          events: parsed,
+          fetchedAt: syncedAt,
+          status: parsed.length > 0 ? 'live' : 'fallback_demo',
+          note:
+            parsed.length > 0
+              ? `iddaa.com canlı bülten (${parsed.length} maç) senkronize edildi.`
+              : 'Canlı bültende eşleşen futbol maçı bulunamadı, demo veriye geçildi.',
+        };
+
+        return {
+          events: cache.events,
+          status: cache.status,
+          lastSyncAt: new Date(syncedAt).toISOString(),
+          note: cache.note,
+        };
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
       }
-    );
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
     }
 
-    const payload = (await res.json()) as {
-      data?: { events?: Array<Record<string, unknown>> };
-    };
-    const rawEvents = payload?.data?.events ?? [];
-    if (!Array.isArray(rawEvents) || rawEvents.length === 0) {
-      throw new Error('Boş bülten yanıtı');
+    // Onceden basarili canli cache varsa kisa kesintide onu koru (15 dk'ya kadar)
+    if (cache && cache.status === 'live' && Date.now() - cache.fetchedAt < 15 * 60 * 1000) {
+      return {
+        events: cache.events,
+        status: cache.status,
+        lastSyncAt: new Date(cache.fetchedAt).toISOString(),
+        note: cache.note,
+      };
     }
-
-    const parsed: IddaaLiveEvent[] = rawEvents
-      .map((ev) => parseIddaaEvent(ev))
-      .filter((e): e is IddaaLiveEvent => e !== null);
-
-    cache = {
-      events: parsed,
-      fetchedAt: now,
-      status: parsed.length > 0 ? 'live' : 'fallback_demo',
-      note:
-        parsed.length > 0
-          ? `iddaa.com canlı bülten (${parsed.length} maç) senkronize edildi.`
-          : 'Canlı bültende eşleşen futbol maçı bulunamadı, demo veriye geçildi.',
-    };
-
-    return {
-      events: cache.events,
-      status: cache.status,
-      lastSyncAt: new Date(now).toISOString(),
-      note: cache.note,
-    };
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : 'Bilinmeyen hata';
+    const reason = lastErr instanceof Error ? lastErr.message : 'Bilinmeyen hata';
+    const failedAt = Date.now();
     const note = `İddaa canlı besleme erişilemedi (${reason}); gerçekçi İddaa simülasyon katmanı aktif.`;
-    cache = { events: [], fetchedAt: now, status: 'fallback_demo', note };
+    cache = { events: [], fetchedAt: failedAt, status: 'fallback_demo', note };
     return {
       events: [],
-      status: 'fallback_demo',
-      lastSyncAt: new Date(now).toISOString(),
+      status: 'fallback_demo' as const,
+      lastSyncAt: new Date(failedAt).toISOString(),
       note,
     };
-  }
+  })().finally(() => {
+    inFlightFetch = null;
+  });
+
+  inFlightFetch = promise;
+  return promise;
 }
 
 /**

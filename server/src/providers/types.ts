@@ -22,6 +22,9 @@ export interface RawMarketOffer {
 export interface RawMatchBundle {
   id: string;
   leagueCode: LeagueCode;
+  leagueName?: string;
+  leagueCountry?: string;
+  leagueFlag?: string;
   homeTeam: string;
   awayTeam: string;
   homeShort: string;
@@ -60,6 +63,9 @@ export interface IddaaLiveEvent {
 export interface EuropeLiveEvent {
   id: string;
   leagueCode: LeagueCode;
+  leagueName?: string;
+  leagueCountry?: string;
+  leagueFlag?: string;
   homeTeam: string;
   awayTeam: string;
   kickoffAt: string;
