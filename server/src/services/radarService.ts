@@ -157,11 +157,11 @@ async function loadMergedBundles(): Promise<{
   iddaaEvents: IddaaLiveEvent[];
   sourceStatus: DataSourceStatus;
 }> {
-  const [iddaaRes, unlimitedRes] = await Promise.all([
+  const [iddaaRes] = await Promise.all([
     fetchIddaaLiveEvents(),
-    fetchUnlimitedEuropeEvents(),
     ensureTeamLogosLoaded().catch(() => {}),
   ]);
+  const unlimitedRes = await fetchUnlimitedEuropeEvents(iddaaRes.events);
 
   let europeEvents = unlimitedRes.events;
   let europeProvider: DataSourceStatus['europe']['provider'] =
@@ -711,21 +711,26 @@ export async function getValueRadar(params: {
     return true;
   });
 
-  // Sinirsiz Kambi + Iddaa modunda en yakin 20 Kambi macinin derin marketlerini (oyuncu, korner, alt/ust, KG) paralel tara
+  // Sinirsiz Kambi + Iddaa modunda en yakin 12 Kambi macinin derin marketlerini 4'erli grupla tara (Render 512MB RAM dostu)
   let enrichedBundles = candidateBundles;
   if (sourceStatus.europe.provider === 'kambi-pinnacle') {
-    const kambiIdsToEnrich = new Set(
-      candidateBundles
-        .filter((b) => b.id.startsWith('kambi_') && Boolean(b.iddaaEventId))
-        .sort((a, b) => a.kickoffAt.localeCompare(b.kickoffAt))
-        .slice(0, 20)
-        .map((b) => b.id)
-    );
-    enrichedBundles = await Promise.all(
-      candidateBundles.map((b) =>
-        kambiIdsToEnrich.has(b.id) ? enrichBundleDeep(b, europeEvents, sourceStatus) : Promise.resolve(b)
-      )
-    );
+    const kambiToEnrich = candidateBundles
+      .filter((b) => b.id.startsWith('kambi_') && Boolean(b.iddaaEventId))
+      .sort((a, b) => a.kickoffAt.localeCompare(b.kickoffAt))
+      .slice(0, 12);
+
+    const enrichedById = new Map<string, RawMatchBundle>();
+    for (let i = 0; i < kambiToEnrich.length; i += 4) {
+      const batch = kambiToEnrich.slice(i, i + 4);
+      const res = await Promise.all(
+        batch.map((b) => enrichBundleDeep(b, europeEvents, sourceStatus))
+      );
+      for (const item of res) {
+        enrichedById.set(item.id, item);
+      }
+    }
+
+    enrichedBundles = candidateBundles.map((b) => enrichedById.get(b.id) ?? b);
   }
 
   const opportunities: ValueOpportunity[] = [];
@@ -907,9 +912,9 @@ export function startBackgroundOddsPolling(onError?: (err: unknown) => void): vo
 
   setTimeout(() => {
     void run();
-  }, 2500);
+  }, 45_000);
 
-  const intervalMs = Math.max(60_000, config.oddsCacheTtlMs + 5000);
+  const intervalMs = Math.max(300_000, config.oddsCacheTtlMs + 5000);
   pollTimer = setInterval(() => {
     void run();
   }, intervalMs);

@@ -33,7 +33,15 @@ async function apiGet<T>(path: string, params?: Record<string, string | number |
     clearTimeout(timer);
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`Sunucu yanıtı ${res.status}${text ? `: ${text.slice(0, 120)}` : ''}`);
+      const isHtml = /^\s*</.test(text);
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        throw new Error(
+          `Sunucu şu an uyanıyor veya güncelleniyor (${res.status}). Lütfen 5–10 saniye bekleyip "Yeniden Dene"ye basın.`
+        );
+      }
+      throw new Error(
+        `Sunucu yanıtı ${res.status}${!isHtml && text ? `: ${text.slice(0, 120)}` : ''}`
+      );
     }
     return (await res.json()) as T;
   } catch (err) {

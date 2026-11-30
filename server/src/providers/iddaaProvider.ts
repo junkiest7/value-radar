@@ -180,6 +180,10 @@ export async function fetchIddaaEventDetailMarkets(
     if (!Array.isArray(rawMarkets) || rawMarkets.length === 0) return [];
 
     const parsed = parseIddaaMarkets(rawMarkets, homeTeam, awayTeam);
+    if (detailCache.size >= 60) {
+      const oldestKey = detailCache.keys().next().value;
+      if (oldestKey) detailCache.delete(oldestKey);
+    }
     detailCache.set(eventId, { markets: parsed, fetchedAt: Date.now() });
     return parsed;
   } catch {
