@@ -20,16 +20,6 @@ import type { DroppingOddsItem } from '@/types/shared';
 import { copyToClipboard } from '@/utils/clipboard';
 import { formatKickoffTime, formatOdds, formatSignedPct } from '@/utils/format';
 
-function formatTrackingElapsed(iso: string): string {
-  const diffMs = Math.max(0, Date.now() - new Date(iso).getTime());
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return 'az önce';
-  if (mins < 60) return `${mins} dk`;
-  const hrs = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hrs} sa ${remMins} dk` : `${hrs} sa`;
-}
-
 function DroppingOddsCard({
   item,
   colors,
@@ -129,7 +119,7 @@ function DroppingOddsCard({
         <View style={styles.oddsBox}>
           <Text style={styles.oddsLabel}>AVRUPA AÇILIŞ</Text>
           <Text style={styles.oddsOpening}>{formatOdds(item.openingEuropeAvgOdds)}</Text>
-          <Text style={styles.oddsSubText}>{formatTrackingElapsed(item.trackedSince)} önce</Text>
+          <Text style={styles.oddsSubText}>Açılış oranı</Text>
         </View>
 
         <View style={[styles.oddsBox, { borderColor: `${dropColor}44`, backgroundColor: dropBg }]}>
@@ -264,8 +254,8 @@ export default function DroppingOddsScreen() {
       <View style={styles.summaryBar}>
         <Text style={styles.summaryText}>
           {data
-            ? `${data.totalCount} düşüş · ${data.trackedMatchesCount} İddaa maçı izleniyor`
-            : 'Avrupa düşüşleri taranıyor...'}
+            ? `${data.totalCount} düşen oran · Tüm Dünya Ligleri`
+            : 'Avrupa düşüşleri yükleniyor...'}
         </Text>
         <Text style={styles.summarySortTag}>En Çok Düşen ↓</Text>
       </View>
@@ -273,7 +263,7 @@ export default function DroppingOddsScreen() {
       {isLoading && !data ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={colors.coral} />
-          <Text style={styles.loadingText}>Avrupa oran düşüşleri taranıyor...</Text>
+          <Text style={styles.loadingText}>Avrupa oran düşüşleri yükleniyor...</Text>
         </View>
       ) : error && !data ? (
         <ErrorState
@@ -298,12 +288,11 @@ export default function DroppingOddsScreen() {
         >
           {data?.items.length === 0 ? (
             <View style={styles.emptyWrap}>
-              <Ionicons name="trending-down-outline" size={38} color={colors.coral} />
-              <Text style={styles.emptyTitle}>Canlı oran düşüş takibi aktif</Text>
+              <Ionicons name="trending-down-outline" size={38} color={colors.textMuted} />
+              <Text style={styles.emptyTitle}>Düşen oran bulunamadı</Text>
               <Text style={styles.emptySub}>
-                {data.trackedMatchesCount} İddaa maçında {data.trackedMarketsCount} ana market
-                ({formatTrackingElapsed(data.trackingStartedAt)} süredir) izleniyor. Avrupa
-                bürolarında oran düşüşü oluştuğunda en sert düşüşten başlayarak burada sıralanır.
+                Şu an İddaa bültenindeki başlamamış maçlarda kayda değer Avrupa oran düşüşü
+                görünmüyor.
               </Text>
             </View>
           ) : (

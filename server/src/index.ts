@@ -1,7 +1,6 @@
 import pino from 'pino';
 import { createApp } from './app.js';
 import { config } from './config.js';
-import { startBackgroundOddsPolling } from './services/radarService.js';
 
 const logger = pino({
   transport:
@@ -21,8 +20,4 @@ app.listen(config.port, () => {
     },
     'Value Radar API sunucusu hazır'
   );
-
-  startBackgroundOddsPolling((err) => {
-    logger.warn({ err }, 'Arka plan oran takibi uyarısı');
-  });
 });

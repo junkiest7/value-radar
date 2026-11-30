@@ -5,6 +5,7 @@ import {
   teamsMatch,
 } from '../engine/normalize.js';
 import type { BookmakerOdd, LeagueCode } from '../types/shared.js';
+import { mergeOddsMathBookmakersIntoEvents } from './oddsMathProvider.js';
 import type { EuropeLiveEvent } from './types.js';
 
 const HEADERS = {
@@ -97,6 +98,8 @@ const COUNTRY_FLAGS: Record<string, string> = {
   uruguay: '🇺🇾',
   peru: '🇵🇪',
   ecuador: '🇪🇨',
+  paraguay: '🇵🇾',
+  bolivia: '🇧🇴',
   japan: '🇯🇵',
   'south korea': '🇰🇷',
   korea: '🇰🇷',
@@ -108,9 +111,11 @@ const COUNTRY_FLAGS: Record<string, string> = {
   morocco: '🇲🇦',
   algeria: '🇩🇿',
   tunisia: '🇹🇳',
+  uganda: '🇺🇬',
   'south africa': '🇿🇦',
   qatar: '🇶🇦',
   uae: '🇦🇪',
+  afc: '🌏',
   international: '🌍',
   europe: '🇪🇺',
   uefa: '🏆',
@@ -511,7 +516,11 @@ function parseKambiEventItem(
   if (isNonRealFootball(fullContext)) return null;
 
   const country = pathNames.length >= 2 ? pathNames[1] : undefined;
-  const leagueName = ev.group || pathNames[pathNames.length - 1] || undefined;
+  const rawGroup = ev.group || pathNames[pathNames.length - 1] || undefined;
+  const leagueName =
+    country && rawGroup && !rawGroup.toLowerCase().includes(country.toLowerCase())
+      ? `${country} - ${rawGroup}`
+      : rawGroup;
 
   const offersByCanonicalKey: EuropeLiveEvent['offersByCanonicalKey'] = new Map();
   ingestKambiBetOffers(offersByCanonicalKey, ev.homeName, ev.awayName, item.betOffers ?? [], now);
@@ -876,6 +885,9 @@ export async function fetchUnlimitedEuropeEvents(
       }
     }
 
+    // SBOBET, Betfair Exchange, Marathonbet, 1XBET, Betway ve Bwin oranlarini ekle
+    await mergeOddsMathBookmakersIntoEvents(merged, iddaaEvents).catch(() => {});
+
     if (
       merged.length === 0 &&
       listCache &&
@@ -893,7 +905,7 @@ export async function fetchUnlimitedEuropeEvents(
     const syncedAt = Date.now();
     const note =
       merged.length > 0
-        ? `Unibet (Kambi EU) + Pinnacle (Sharp) sınırsız canlı besleme (${merged.length} dünya maçı · kota limiti yok).`
+        ? `Pinnacle, Betfair, SBOBET, Marathonbet, 1XBET, Betway, Unibet canlı besleme (${merged.length} dünya maçı).`
         : 'Avrupa canlı beslemesi geçici olarak boş döndü.';
 
     listCache = {
