@@ -417,6 +417,202 @@ export function parseIddaaMarkets(
       continue;
     }
 
+    // 6b) 1. Yari Sonucu (t=2, st=88) ve 2. Yari Sonucu (t=2, st=36)
+    if (t === 2 && (st === 88 || st === 36)) {
+      const is1H = st === 88;
+      const mType = is1H ? 'ht_h2h' : 'h2_h2h';
+      const prefix = is1H ? '1. Yarı' : '2. Yarı';
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const name = String(o.n ?? '').trim();
+        const no = Number(o.no ?? 0);
+        let sel: 'home' | 'draw' | 'away' | null = null;
+        let label = '';
+        if (name === '1' || no === 1) {
+          sel = 'home';
+          label = `${prefix}: ${homeTeam} Kazanır`;
+        } else if (name === '0' || name.toLowerCase() === 'x' || no === 2) {
+          sel = 'draw';
+          label = `${prefix}: Beraberlik`;
+        } else if (name === '2' || no === 3) {
+          sel = 'away';
+          label = `${prefix}: ${awayTeam} Kazanır`;
+        }
+        if (!sel) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({ marketType: mType, selection: sel }),
+          category: 'main',
+          marketKey: mType,
+          marketLabelTr: `${prefix} Sonucu`,
+          selectionLabelTr: label,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 6c) 1. Yari Cifte Sans (t=2, st=77)
+    if (t === 2 && st === 77) {
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const no = Number(o.no ?? 0);
+        const map: Record<number, { sel: string; label: string }> = {
+          1: { sel: '1x', label: `1. Yarı: ${homeTeam} veya Beraberlik (1X)` },
+          2: { sel: '12', label: `1. Yarı: ${homeTeam} veya ${awayTeam} (12)` },
+          3: { sel: 'x2', label: `1. Yarı: Beraberlik veya ${awayTeam} (X2)` },
+        };
+        const hit = map[no];
+        if (!hit) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({ marketType: 'ht_dc', selection: hit.sel }),
+          category: 'main',
+          marketKey: 'ht_double_chance',
+          marketLabelTr: '1. Yarı Çifte Şans',
+          selectionLabelTr: hit.label,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 6d) 1. Yari Toplam Gol Alt/Ust (t=2, st=60)
+    if (t === 2 && st === 60 && sovNum !== undefined && Number.isFinite(sovNum)) {
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const normName = normalizeText(String(o.n ?? ''));
+        const isUnder = normName === 'alt';
+        const isOver = normName === 'ust';
+        if (!isUnder && !isOver) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: 'ht_totals',
+            line: sovNum,
+            selection: isOver ? 'over' : 'under',
+          }),
+          category: 'goals',
+          marketKey: 'ht_totals',
+          marketLabelTr: `1. Yarı Toplam Gol ${sovNum}`,
+          selectionLabelTr: `1. Yarı ${sovNum} ${isOver ? 'Üst' : 'Alt'}`,
+          line: sovNum,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 6e) Ev Sahibi / Deplasman Takim Gol Alt/Ust (t=2, st=603 Ev, st=604 Dep)
+    if (t === 2 && (st === 603 || st === 604) && sovNum !== undefined && Number.isFinite(sovNum)) {
+      const isHome = st === 603;
+      const teamLabel = isHome ? homeTeam : awayTeam;
+      const mType = isHome ? 'home_totals' : 'away_totals';
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const normName = normalizeText(String(o.n ?? ''));
+        const isUnder = normName === 'alt';
+        const isOver = normName === 'ust';
+        if (!isUnder && !isOver) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: mType,
+            line: sovNum,
+            selection: isOver ? 'over' : 'under',
+          }),
+          category: 'goals',
+          marketKey: mType,
+          marketLabelTr: `${teamLabel} Gol ${sovNum}`,
+          selectionLabelTr: `${teamLabel} ${sovNum} ${isOver ? 'Üst' : 'Alt'}`,
+          line: sovNum,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 6f) 1. Yari / 2. Yari Karsilikli Gol (t=2, st=720 1. Yari, st=821 2. Yari)
+    if (t === 2 && (st === 720 || st === 821)) {
+      const is1H = st === 720;
+      const mType = is1H ? 'ht_btts' : 'h2_btts';
+      const prefix = is1H ? '1. Yarı' : '2. Yarı';
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const normName = normalizeText(String(o.n ?? ''));
+        const isYes = normName === 'var';
+        const isNo = normName === 'yok';
+        if (!isYes && !isNo) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: mType,
+            selection: isYes ? 'yes' : 'no',
+          }),
+          category: 'goals',
+          marketKey: mType,
+          marketLabelTr: `${prefix} Karşılıklı Gol`,
+          selectionLabelTr: `${prefix} KG ${isYes ? 'Var' : 'Yok'}`,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 6g) 1. Yari Korner (st=49), Ev Sahibi Korner (st=822), Deplasman Korner (st=823)
+    if (t === 2 && (st === 49 || st === 822 || st === 823) && sovNum !== undefined && Number.isFinite(sovNum)) {
+      const mType = st === 49 ? 'ht_corners' : st === 822 ? 'home_corners' : 'away_corners';
+      const title =
+        st === 49 ? '1. Yarı Korner' : st === 822 ? `${homeTeam} Korner` : `${awayTeam} Korner`;
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const normName = normalizeText(String(o.n ?? ''));
+        const isUnder = normName === 'alt';
+        const isOver = normName === 'ust';
+        if (!isUnder && !isOver) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({
+            marketType: mType,
+            line: sovNum,
+            selection: isOver ? 'over' : 'under',
+          }),
+          category: 'corners_cards',
+          marketKey: mType,
+          marketLabelTr: `${title} ${sovNum}`,
+          selectionLabelTr: `${title} ${sovNum} ${isOver ? 'Üst' : 'Alt'}`,
+          line: sovNum,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
+    // 6h) Kim Daha Cok Korner Kullanir (t=2, st=52)
+    if (t === 2 && st === 52) {
+      for (const o of outcomes) {
+        const odd = Number(o.odd ?? 0);
+        const name = String(o.n ?? '').trim();
+        const no = Number(o.no ?? 0);
+        let sel: 'home' | 'draw' | 'away' | null = null;
+        let label = '';
+        if (name === '1' || no === 1) {
+          sel = 'home';
+          label = `Daha Çok Korner: ${homeTeam}`;
+        } else if (name === '0' || name.toLowerCase() === 'x' || no === 2) {
+          sel = 'draw';
+          label = 'Korner Sayısı Eşit';
+        } else if (name === '2' || no === 3) {
+          sel = 'away';
+          label = `Daha Çok Korner: ${awayTeam}`;
+        }
+        if (!sel) continue;
+        put({
+          canonicalKey: buildCanonicalMarketKey({ marketType: 'most_corners', selection: sel }),
+          category: 'corners_cards',
+          marketKey: 'most_corners',
+          marketLabelTr: 'Kim Daha Çok Korner',
+          selectionLabelTr: label,
+          odds: odd,
+        });
+      }
+      continue;
+    }
+
     // 7) Oyuncu Ozel Bahisleri (st: 799 Isabetli Sut, 852 Sut, 12 Gol Atar, 797 Asist, 794 Kart)
     const propMap: Record<
       number,

@@ -23,7 +23,7 @@ async function apiGet<T>(path: string, params?: Record<string, string | number |
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
+  const timer = setTimeout(() => controller.abort(), 35_000);
 
   try {
     const res = await fetch(url.toString(), {

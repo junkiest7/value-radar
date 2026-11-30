@@ -5,7 +5,10 @@ import {
   teamsMatch,
 } from '../engine/normalize.js';
 import type { BookmakerOdd, LeagueCode } from '../types/shared.js';
-import { mergeOddsMathBookmakersIntoEvents } from './oddsMathProvider.js';
+import {
+  fetchOddsMathGlobalFeed,
+  mergeOddsMathFeedIntoEvents,
+} from './oddsMathProvider.js';
 import type { EuropeLiveEvent } from './types.js';
 
 const HEADERS = {
@@ -434,6 +437,303 @@ export function ingestKambiBetOffers(
       continue;
     }
 
+    // 4b) 1. Yari / 2. Yari Sonucu ("Half Time" / "2nd Half")
+    if (labelLower === 'half time' || labelLower === '2nd half') {
+      const is1H = labelLower === 'half time';
+      const mType = is1H ? 'ht_h2h' : 'h2_h2h';
+      const prefix = is1H ? '1. Yarı' : '2. Yarı';
+      for (const o of outcomes) {
+        const dec = kambiOddsToDecimal(o.odds);
+        if (!dec) continue;
+        const lbl = (o.englishLabel ?? o.label ?? '').trim();
+        let sel: 'home' | 'draw' | 'away' | null = null;
+        let labelTr = '';
+        if (lbl === '1' || o.type === 'OT_ONE') {
+          sel = 'home';
+          labelTr = `${prefix}: ${homeTeam} Kazanır`;
+        } else if (lbl === 'X' || o.type === 'OT_CROSS') {
+          sel = 'draw';
+          labelTr = `${prefix}: Beraberlik`;
+        } else if (lbl === '2' || o.type === 'OT_TWO') {
+          sel = 'away';
+          labelTr = `${prefix}: ${awayTeam} Kazanır`;
+        }
+        if (!sel) continue;
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: mType, selection: sel }),
+          {
+            category: 'main',
+            marketKey: mType,
+            marketLabelTr: `${prefix} Sonucu`,
+            selectionLabelTr: labelTr,
+            europeMarketLabel: `${rawLabel} · ${lbl}`,
+          },
+          { bookmakerKey: bmKey, bookmakerName: bmName, isSharp: false, odds: dec, updatedAt }
+        );
+      }
+      continue;
+    }
+
+    // 4c) 1. Yari Cifte Sans ("Double Chance - 1st Half")
+    if (labelLower === 'double chance - 1st half') {
+      for (const o of outcomes) {
+        const dec = kambiOddsToDecimal(o.odds);
+        if (!dec) continue;
+        const lbl = (o.englishLabel ?? o.label ?? '').trim().toUpperCase();
+        const dcMap: Record<string, { sel: string; labelTr: string }> = {
+          '1X': { sel: '1x', labelTr: `1. Yarı: ${homeTeam} veya Beraberlik (1X)` },
+          '12': { sel: '12', labelTr: `1. Yarı: ${homeTeam} veya ${awayTeam} (12)` },
+          X2: { sel: 'x2', labelTr: `1. Yarı: Beraberlik veya ${awayTeam} (X2)` },
+        };
+        const hit = dcMap[lbl];
+        if (!hit) continue;
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: 'ht_dc', selection: hit.sel }),
+          {
+            category: 'main',
+            marketKey: 'ht_double_chance',
+            marketLabelTr: '1. Yarı Çifte Şans',
+            selectionLabelTr: hit.labelTr,
+            europeMarketLabel: `1H Double Chance · ${lbl}`,
+          },
+          { bookmakerKey: bmKey, bookmakerName: bmName, isSharp: false, odds: dec, updatedAt }
+        );
+      }
+      continue;
+    }
+
+    // 4d) 1. Yari Toplam Gol Alt/Ust & 1. Yari Toplam Korner Alt/Ust
+    if (labelLower === 'total goals - 1st half' || labelLower === 'total corners - 1st half') {
+      const isCorner = labelLower.includes('corners');
+      const overOut = outcomes.find((o) => (o.englishLabel ?? o.label ?? '').toLowerCase() === 'over');
+      const underOut = outcomes.find((o) => (o.englishLabel ?? o.label ?? '').toLowerCase() === 'under');
+      const line = kambiLineToNumber(overOut?.line ?? underOut?.line);
+      if (line === undefined) continue;
+
+      const overDec = kambiOddsToDecimal(overOut?.odds);
+      const underDec = kambiOddsToDecimal(underOut?.odds);
+      const mType = isCorner ? 'ht_corners' : 'ht_totals';
+      const title = isCorner ? '1. Yarı Korner' : '1. Yarı Toplam Gol';
+      const cat = isCorner ? 'corners_cards' : 'goals';
+
+      if (overDec) {
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: mType, line, selection: 'over' }),
+          {
+            category: cat,
+            marketKey: mType,
+            marketLabelTr: `${title} ${line}`,
+            selectionLabelTr: `1. Yarı ${line} ${isCorner ? 'Korner ' : ''}Üst`,
+            europeMarketLabel: `${rawLabel} Over ${line}`,
+            line,
+          },
+          {
+            bookmakerKey: bmKey,
+            bookmakerName: bmName,
+            isSharp: false,
+            odds: overDec,
+            oppositeOdds: underDec || undefined,
+            updatedAt,
+          }
+        );
+      }
+      if (underDec) {
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: mType, line, selection: 'under' }),
+          {
+            category: cat,
+            marketKey: mType,
+            marketLabelTr: `${title} ${line}`,
+            selectionLabelTr: `1. Yarı ${line} ${isCorner ? 'Korner ' : ''}Alt`,
+            europeMarketLabel: `${rawLabel} Under ${line}`,
+            line,
+          },
+          {
+            bookmakerKey: bmKey,
+            bookmakerName: bmName,
+            isSharp: false,
+            odds: underDec,
+            oppositeOdds: overDec || undefined,
+            updatedAt,
+          }
+        );
+      }
+      continue;
+    }
+
+    // 4e) 1. Yari / 2. Yari Karsilikli Gol
+    if (
+      labelLower === 'both teams to score - 1st half' ||
+      labelLower === 'both teams to score - 2nd half'
+    ) {
+      const is1H = labelLower.includes('1st half');
+      const mType = is1H ? 'ht_btts' : 'h2_btts';
+      const prefix = is1H ? '1. Yarı' : '2. Yarı';
+      const yesOut = outcomes.find((o) => (o.englishLabel ?? o.label ?? '').toLowerCase() === 'yes');
+      const noOut = outcomes.find((o) => (o.englishLabel ?? o.label ?? '').toLowerCase() === 'no');
+      const yesDec = kambiOddsToDecimal(yesOut?.odds);
+      const noDec = kambiOddsToDecimal(noOut?.odds);
+      if (yesDec) {
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: mType, selection: 'yes' }),
+          {
+            category: 'goals',
+            marketKey: mType,
+            marketLabelTr: `${prefix} Karşılıklı Gol`,
+            selectionLabelTr: `${prefix} KG Var`,
+            europeMarketLabel: `${rawLabel} · Yes`,
+          },
+          {
+            bookmakerKey: bmKey,
+            bookmakerName: bmName,
+            isSharp: false,
+            odds: yesDec,
+            oppositeOdds: noDec || undefined,
+            updatedAt,
+          }
+        );
+      }
+      if (noDec) {
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: mType, selection: 'no' }),
+          {
+            category: 'goals',
+            marketKey: mType,
+            marketLabelTr: `${prefix} Karşılıklı Gol`,
+            selectionLabelTr: `${prefix} KG Yok`,
+            europeMarketLabel: `${rawLabel} · No`,
+          },
+          {
+            bookmakerKey: bmKey,
+            bookmakerName: bmName,
+            isSharp: false,
+            odds: noDec,
+            oppositeOdds: yesDec || undefined,
+            updatedAt,
+          }
+        );
+      }
+      continue;
+    }
+
+    // 4f) Takim Toplam Gol / Korner ("Total Goals by X" / "Total Corners by X" — 1st/2nd half haric)
+    if (
+      (labelLower.startsWith('total goals by ') || labelLower.startsWith('total corners by ')) &&
+      !labelLower.includes('1st half') &&
+      !labelLower.includes('2nd half')
+    ) {
+      const isCorner = labelLower.startsWith('total corners by ');
+      const teamPart = rawLabel.replace(/^total (goals|corners) by /i, '').trim();
+      const isHome = teamsMatch(teamPart, homeTeam);
+      const isAway = !isHome && teamsMatch(teamPart, awayTeam);
+      if (!isHome && !isAway) continue;
+
+      const overOut = outcomes.find((o) => (o.englishLabel ?? o.label ?? '').toLowerCase() === 'over');
+      const underOut = outcomes.find((o) => (o.englishLabel ?? o.label ?? '').toLowerCase() === 'under');
+      const line = kambiLineToNumber(overOut?.line ?? underOut?.line);
+      if (line === undefined) continue;
+
+      const overDec = kambiOddsToDecimal(overOut?.odds);
+      const underDec = kambiOddsToDecimal(underOut?.odds);
+      const mType = isCorner
+        ? isHome
+          ? 'home_corners'
+          : 'away_corners'
+        : isHome
+        ? 'home_totals'
+        : 'away_totals';
+      const teamLabel = isHome ? homeTeam : awayTeam;
+      const unitTr = isCorner ? 'Korner' : 'Gol';
+      const cat = isCorner ? 'corners_cards' : 'goals';
+
+      if (overDec) {
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: mType, line, selection: 'over' }),
+          {
+            category: cat,
+            marketKey: mType,
+            marketLabelTr: `${teamLabel} ${unitTr} ${line}`,
+            selectionLabelTr: `${teamLabel} ${line} ${isCorner ? 'Korner ' : ''}Üst`,
+            europeMarketLabel: `${rawLabel} Over ${line}`,
+            line,
+          },
+          {
+            bookmakerKey: bmKey,
+            bookmakerName: bmName,
+            isSharp: false,
+            odds: overDec,
+            oppositeOdds: underDec || undefined,
+            updatedAt,
+          }
+        );
+      }
+      if (underDec) {
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: mType, line, selection: 'under' }),
+          {
+            category: cat,
+            marketKey: mType,
+            marketLabelTr: `${teamLabel} ${unitTr} ${line}`,
+            selectionLabelTr: `${teamLabel} ${line} ${isCorner ? 'Korner ' : ''}Alt`,
+            europeMarketLabel: `${rawLabel} Under ${line}`,
+            line,
+          },
+          {
+            bookmakerKey: bmKey,
+            bookmakerName: bmName,
+            isSharp: false,
+            odds: underDec,
+            oppositeOdds: overDec || undefined,
+            updatedAt,
+          }
+        );
+      }
+      continue;
+    }
+
+    // 4g) Kim Daha Cok Korner Kullanir ("Most Corners")
+    if (labelLower === 'most corners') {
+      for (const o of outcomes) {
+        const dec = kambiOddsToDecimal(o.odds);
+        if (!dec) continue;
+        const lbl = (o.englishLabel ?? o.label ?? '').trim();
+        let sel: 'home' | 'draw' | 'away' | null = null;
+        let labelTr = '';
+        if (lbl === '1' || o.type === 'OT_ONE') {
+          sel = 'home';
+          labelTr = `Daha Çok Korner: ${homeTeam}`;
+        } else if (lbl === 'X' || o.type === 'OT_CROSS') {
+          sel = 'draw';
+          labelTr = 'Korner Sayısı Eşit';
+        } else if (lbl === '2' || o.type === 'OT_TWO') {
+          sel = 'away';
+          labelTr = `Daha Çok Korner: ${awayTeam}`;
+        }
+        if (!sel) continue;
+        pushOfferBookmaker(
+          map,
+          buildCanonicalMarketKey({ marketType: 'most_corners', selection: sel }),
+          {
+            category: 'corners_cards',
+            marketKey: 'most_corners',
+            marketLabelTr: 'Kim Daha Çok Korner',
+            selectionLabelTr: labelTr,
+            europeMarketLabel: `Most Corners · ${lbl}`,
+          },
+          { bookmakerKey: bmKey, bookmakerName: bmName, isSharp: false, odds: dec, updatedAt }
+        );
+      }
+      continue;
+    }
+
     // 5) Oyuncu Ozel Bahisleri (Player Props — 1st/2nd Half haric, sadece mac geneli)
     if (labelLower.includes('1st half') || labelLower.includes('2nd half')) continue;
 
@@ -638,9 +938,9 @@ async function fetchPinnacleAllFootballEvents(
   const selectedIds = new Set(selectedMatchups.map((s) => s.mu.id));
   const marketsByMatchup = new Map<number, PinnacleMarket[]>();
 
-  // 18.7MB tek dev JSON yerine sadece eslesen liglerin kucuk primaryOnly=true marketlerini 6'sarli grupla cek
+  // 18.7MB tek dev JSON yerine sadece eslesen liglerin kucuk primaryOnly=true marketlerini 12'serli grupla cek
   const leagueIdList = Array.from(leagueIdsToFetch);
-  const BATCH_SIZE = 6;
+  const BATCH_SIZE = 12;
   for (let i = 0; i < leagueIdList.length; i += BATCH_SIZE) {
     const batch = leagueIdList.slice(i, i + BATCH_SIZE);
     await Promise.all(
@@ -650,7 +950,7 @@ async function fetchPinnacleAllFootballEvents(
             `https://guest.api.arcadia.pinnacle.com/0.1/leagues/${lid}/markets/straight?primaryOnly=true`,
             {
               headers: HEADERS,
-              signal: AbortSignal.timeout(7000),
+              signal: AbortSignal.timeout(5000),
             }
           );
           if (!res.ok) return;
@@ -831,10 +1131,11 @@ export async function fetchUnlimitedEuropeEvents(
 
   const promise = (async () => {
     const targetLeagueCodes = Object.keys(KAMBI_LEAGUE_PATHS) as TargetLeagueCode[];
-    const [kambiTargetLists, kambiGlobalEvents, pinnacleEvents] = await Promise.all([
+    const [kambiTargetLists, kambiGlobalEvents, pinnacleEvents, oddsMathFeed] = await Promise.all([
       Promise.all(targetLeagueCodes.map((c) => fetchKambiLeagueEvents(c).catch(() => []))),
       fetchKambiAllFootballEvents().catch(() => []),
       fetchPinnacleAllFootballEvents(iddaaEvents).catch(() => []),
+      fetchOddsMathGlobalFeed().catch(() => null),
     ]);
 
     // Kambi event'lerini deduplicate et (9 hedef lig varsa oncelikli lig kodunu koru)
@@ -885,8 +1186,8 @@ export async function fetchUnlimitedEuropeEvents(
       }
     }
 
-    // SBOBET, Betfair Exchange, Marathonbet, 1XBET, Betway ve Bwin oranlarini ekle
-    await mergeOddsMathBookmakersIntoEvents(merged, iddaaEvents).catch(() => {});
+    // 1XBET, Marathonbet ve Betway oranlarini sifir ek ag gecikmesiyle birlestir
+    mergeOddsMathFeedIntoEvents(merged, oddsMathFeed, iddaaEvents);
 
     if (
       merged.length === 0 &&

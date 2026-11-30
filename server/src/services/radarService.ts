@@ -649,7 +649,20 @@ export async function getMatchDetail(params: {
   showAll: boolean;
 }): Promise<MatchDetailResponse | null> {
   const { bundles, europeEvents, sourceStatus } = await loadMergedBundles();
-  const baseBundle = bundles.find((b) => b.id === params.matchId);
+  let baseBundle = bundles.find((b) => b.id === params.matchId);
+  if (!baseBundle && params.matchId.startsWith('om_')) {
+    const omFeed = await fetchOddsMathGlobalFeed().catch(() => null);
+    const omId = params.matchId.replace('om_', '');
+    const omDrop = omFeed?.drops.find((d) => d.oddsMathEventId === omId);
+    if (omDrop) {
+      baseBundle = bundles.find(
+        (b) =>
+          teamsMatch(b.homeTeam, omDrop.homeTeam) &&
+          teamsMatch(b.awayTeam, omDrop.awayTeam) &&
+          Math.abs(Date.parse(b.kickoffAt) - Date.parse(omDrop.kickoffAt)) <= MAX_KICKOFF_DIFF_MS
+      );
+    }
+  }
   if (!baseBundle) return null;
 
   const bundle = await enrichBundleDeep(baseBundle, europeEvents, sourceStatus);
@@ -712,17 +725,17 @@ export async function getValueRadar(params: {
     return true;
   });
 
-  // Sinirsiz Kambi + Iddaa modunda en yakin 12 Kambi macinin derin marketlerini 4'erli grupla tara (Render 512MB RAM dostu)
+  // Sinirsiz Kambi + Iddaa modunda en yakin 10 Kambi macinin derin marketlerini 5'erli grupla tara (hizli & RAM dostu)
   let enrichedBundles = candidateBundles;
   if (sourceStatus.europe.provider === 'kambi-pinnacle') {
     const kambiToEnrich = candidateBundles
       .filter((b) => b.id.startsWith('kambi_') && Boolean(b.iddaaEventId))
       .sort((a, b) => a.kickoffAt.localeCompare(b.kickoffAt))
-      .slice(0, 12);
+      .slice(0, 10);
 
     const enrichedById = new Map<string, RawMatchBundle>();
-    for (let i = 0; i < kambiToEnrich.length; i += 4) {
-      const batch = kambiToEnrich.slice(i, i + 4);
+    for (let i = 0; i < kambiToEnrich.length; i += 5) {
+      const batch = kambiToEnrich.slice(i, i + 5);
       const res = await Promise.all(
         batch.map((b) => enrichBundleDeep(b, europeEvents, sourceStatus))
       );
@@ -746,14 +759,15 @@ export async function getValueRadar(params: {
         continue;
       }
 
-      // Canli veride gercekci olmayan tek-buro / sharp-alti sapmalari ele:
-      // 1) Sharp burolar (Pinnacle/Betfair/SBOBET/Marathonbet) Iddaa'dan zaten yuksekse sahte deger degildir
-      // 2) Tek yumusak buronun (orn. yalnizca Unibet) uc uzun oranlardaki (8+ sut gibi) dusuk fiyatlamasini ele
+      // Canli veride gercekci olmayan sapmalari ele:
+      // 1) Sharp burolar (Pinnacle/BetInAsia) Iddaa'dan zaten yuksekse sahte deger degildir
+      // 2) Sadece oyuncu bahislerinde tek yumusak buronun (orn. 8+ sut 7.00 vs 19.25) uc tavan fiyatlamasini ele
       if (opp.dataMode === 'live') {
         if (opp.sharpOdds !== null && opp.iddaaOdds <= opp.sharpOdds) {
           continue;
         }
         if (
+          opp.category === 'player_props' &&
           opp.bookmakerCount === 1 &&
           opp.sharpOdds === null &&
           (opp.europeAvgOdds > 4.5 || opp.iddaaOdds / opp.europeAvgOdds > 1.75)
@@ -804,32 +818,29 @@ function round2(n: number): number {
 
 /**
  * Lig farketmeksizin, Iddaa bulteninde bulunan tum baslamamis (mac onu) dunya maclarinda
- * Avrupa ana marketlerindeki (MS 1X2, Alt/Ust, KG Var/Yok, Cifte Sans) acilis oranindan
- * (son 7 gun) bu yana en sert dususleri aninda siralar.
+ * Avrupa ana marketlerindeki (MS 1X2, Alt/Ust, Cifte Sans) son 7 gunluk acilis -> guncel
+ * en sert dususleri dogrudan ve hizli (~1.5s) sekilde siralar.
  */
 export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
-  const [{ bundles, iddaaEvents, sourceStatus }, oddsMathFeed] = await Promise.all([
-    loadMergedBundles(),
+  const [iddaaRes, oddsMathFeed] = await Promise.all([
+    fetchIddaaLiveEvents(),
     fetchOddsMathGlobalFeed().catch(() => null),
   ]);
-  const baseDates = getAvailableDateKeys();
-  const todayKey = baseDates[0].date;
 
-  const eligibleBundles = bundles.filter(
-    (b) => b.dateKey >= todayKey && b.status === 'NS' && b.offers.length > 0
-  );
-
-  const itemsByKey = new Map<string, DroppingOddsItem>();
   const nowIso = new Date().toISOString();
+  const hasLiveIddaa = iddaaRes.status === 'live' && iddaaRes.events.length > 0;
+  const hasLiveDrops = Boolean(oddsMathFeed && oddsMathFeed.drops.length > 0);
 
-  // 1) Birincil kaynak: OddsMath gercek 7 gunluk acilis -> guncel Avrupa dususleri (SBOBET, Marathonbet, 1XBET, Betway)
-  if (oddsMathFeed && oddsMathFeed.drops.length > 0 && iddaaEvents.length > 0) {
+  // Canli mod aktifse Pinnacle/Kambi beklemeden dogrudan Iddaa + 7 gunluk OddsMath dususlerini eslestir (~1.5s)
+  if (hasLiveIddaa && hasLiveDrops && oddsMathFeed) {
+    const itemsByKey = new Map<string, DroppingOddsItem>();
+
     for (const drop of oddsMathFeed.drops) {
       const matchedIddaa = findMatchingIddaaEvent(
         drop.homeTeam,
         drop.awayTeam,
         drop.kickoffAt,
-        iddaaEvents,
+        iddaaRes.events,
         true
       );
       if (!matchedIddaa || matchedIddaa.isLive) continue;
@@ -837,16 +848,7 @@ export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
       const iddaaMarket = matchedIddaa.markets.find((m) => m.canonicalKey === drop.canonicalKey);
       if (!iddaaMarket || iddaaMarket.odds <= 1.01) continue;
 
-      const matchingBundle =
-        bundles.find((b) => b.iddaaEventId === matchedIddaa.eventId) ??
-        bundles.find(
-          (b) =>
-            teamsMatch(b.homeTeam, drop.homeTeam) &&
-            teamsMatch(b.awayTeam, drop.awayTeam) &&
-            Math.abs(Date.parse(b.kickoffAt) - Date.parse(drop.kickoffAt)) <= MAX_KICKOFF_DIFF_MS
-        );
-
-      const matchId = matchingBundle?.id ?? `om_${drop.oddsMathEventId}`;
+      const matchId = `om_${drop.oddsMathEventId}`;
       const dedupKey = `${matchedIddaa.eventId}::${drop.canonicalKey}`;
       const iddaaOddsDiff = round2(iddaaMarket.odds - drop.currentEuropeAvgOdds);
 
@@ -863,9 +865,9 @@ export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
         leagueCode: drop.leagueCode,
         leagueName: league.name,
         leagueFlag: league.flag,
-        homeTeam: matchingBundle?.homeTeam ?? drop.homeTeam,
-        awayTeam: matchingBundle?.awayTeam ?? drop.awayTeam,
-        kickoffAt: matchingBundle?.kickoffAt ?? drop.kickoffAt,
+        homeTeam: matchedIddaa.homeTeam || drop.homeTeam,
+        awayTeam: matchedIddaa.awayTeam || drop.awayTeam,
+        kickoffAt: matchedIddaa.kickoffAt || drop.kickoffAt,
         matchStatus: 'NS',
 
         category: drop.category,
@@ -894,10 +896,55 @@ export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
         updatedAt: nowIso,
       });
     }
+
+    const items = Array.from(itemsByKey.values()).sort(
+      (a, b) => a.europeChangePct - b.europeChangePct || a.europeDiff - b.europeDiff
+    );
+
+    const sourceStatus: DataSourceStatus = {
+      mode: 'live',
+      iddaa: {
+        status: 'live',
+        label: 'iddaa.com Canlı Bülten',
+        lastSyncAt: iddaaRes.lastSyncAt,
+        eventCount: iddaaRes.events.length,
+        note: iddaaRes.note,
+      },
+      europe: {
+        provider: 'kambi-pinnacle',
+        status: 'live',
+        label: '1XBET · Marathonbet · Betway · SBOBET',
+        lastSyncAt: new Date(oddsMathFeed.fetchedAt).toISOString(),
+        requestsRemaining: null,
+        requestsUsed: null,
+        note: `Son 7 günlük açılış → güncel Avrupa oran düşüşleri (${items.length} İddaa eşleşmesi).`,
+      },
+      leagues: TARGET_LEAGUES,
+    };
+
+    return {
+      totalCount: items.length,
+      sharpDropCount: items.filter((i) => i.isSharpDrop).length,
+      trackedMatchesCount: iddaaRes.events.length,
+      trackedMarketsCount: items.length,
+      trackingStartedAt: new Date(Date.now() - 7 * 86_400_000).toISOString(),
+      items,
+      sourceStatus,
+    };
   }
 
-  // 2) Demo/fallback veya yerel snapshot'ta algilanan ek ana market dususleri
-  let trackedMarketsCount = itemsByKey.size;
+  // Test/Demo fallback (canli kaynak kapaliysa)
+  const { bundles, sourceStatus } = await loadMergedBundles();
+  const baseDates = getAvailableDateKeys();
+  const todayKey = baseDates[0].date;
+
+  const eligibleBundles = bundles.filter(
+    (b) => b.dateKey >= todayKey && b.status === 'NS' && b.offers.length > 0
+  );
+
+  let trackedMarketsCount = 0;
+  const items: DroppingOddsItem[] = [];
+
   for (const bundle of eligibleBundles) {
     const league = resolveLeagueInfo(
       bundle.leagueCode,
@@ -920,9 +967,6 @@ export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
 
       trackedMarketsCount += 1;
 
-      const dedupKey = `${bundle.iddaaEventId ?? bundle.id}::${offer.canonicalKey}`;
-      if (itemsByKey.has(dedupKey)) continue;
-
       const id = `${bundle.id}::${offer.canonicalKey}`;
       const movement = trackOddsMovement({
         id,
@@ -938,7 +982,7 @@ export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
       const europeDiff = round2(movement.currentEuropeAvgOdds - movement.openingEuropeAvgOdds);
       const iddaaOddsDiff = round2(offer.iddaaOdds - movement.currentEuropeAvgOdds);
 
-      itemsByKey.set(dedupKey, {
+      items.push({
         id,
         matchId: bundle.id,
         leagueCode: bundle.leagueCode,
@@ -977,10 +1021,7 @@ export async function getDroppingOdds(): Promise<DroppingOddsResponse> {
     }
   }
 
-  const items = Array.from(itemsByKey.values());
-  // En sert Avrupa dususunden en hafife dogru sirala (orn. -48.1% -> -17.2% -> -4.3%)
   items.sort((a, b) => a.europeChangePct - b.europeChangePct || a.europeDiff - b.europeDiff);
-
   const meta = getOddsTrackingMeta();
 
   return {

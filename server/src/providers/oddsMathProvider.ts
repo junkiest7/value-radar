@@ -26,14 +26,6 @@ const PROVIDERS: OddsMathProviderMeta[] = [
 
 const PROVIDER_BY_ID = new Map(PROVIDERS.map((p) => [p.id, p]));
 
-const LIVE_ODDS_BOOKMAKERS: Record<string, { key: string; name: string; isSharp: boolean }> = {
-  BetInAsia: { key: 'betinasia', name: 'BetInAsia (Sharp)', isSharp: true },
-  '1XBET': { key: '1xbet', name: '1XBET', isSharp: false },
-  Marathonbet: { key: 'marathonbet', name: 'Marathonbet', isSharp: false },
-  Betway: { key: 'betway', name: 'Betway', isSharp: false },
-  Bwin: { key: 'bwin', name: 'Bwin', isSharp: false },
-};
-
 interface OddsMathDroppingRow {
   time?: string;
   hometeam?: string;
@@ -540,242 +532,56 @@ export async function fetchOddsMathGlobalFeed(): Promise<OddsMathGlobalResult> {
   return promise;
 }
 
-interface DayEventBrief {
-  id: number;
-  hometeam_name?: string;
-  awayteam_name?: string;
-  time?: string;
-  league_name?: string;
-  country_name?: string;
-}
-
-let dayEventsCache: { events: DayEventBrief[]; fetchedAt: number } | null = null;
-const liveOddsEventCache = new Map<
-  number,
-  { bookmakersByCanonical: Map<string, BookmakerOdd[]>; fetchedAt: number }
->();
-
-function formatDateYmd(offsetDays: number): string {
-  const d = new Date(Date.now() + offsetDays * 86_400_000);
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Istanbul',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d);
-}
-
-async function fetchOddsMathUpcomingIndex(): Promise<DayEventBrief[]> {
-  const now = Date.now();
-  if (dayEventsCache && now - dayEventsCache.fetchedAt < config.oddsCacheTtlMs * 2) {
-    return dayEventsCache.events;
-  }
-
-  const days = [formatDateYmd(0), formatDateYmd(1)];
-  const results = await Promise.all(
-    days.map(async (day) => {
-      try {
-        const res = await fetch(
-          `https://www.oddsmath.com/api/v1/events-by-day.json/?language=en&country_code=GB&timezone=Europe/Istanbul&day=${day}`,
-          { headers: HEADERS, signal: AbortSignal.timeout(7000) }
-        );
-        if (!res.ok) return [];
-        const payload = (await res.json()) as {
-          data?: Record<
-            string,
-            {
-              name?: string;
-              country_name?: string;
-              events?: Record<string, DayEventBrief>;
-            }
-          >;
-        };
-        const out: DayEventBrief[] = [];
-        for (const lg of Object.values(payload.data ?? {})) {
-          for (const ev of Object.values(lg.events ?? {})) {
-            if (ev?.id && ev.hometeam_name && ev.awayteam_name) {
-              out.push({
-                ...ev,
-                league_name: lg.name,
-                country_name: lg.country_name,
-              });
-            }
-          }
-        }
-        return out;
-      } catch {
-        return [];
-      }
-    })
-  );
-
-  const flat = results.flat();
-  dayEventsCache = { events: flat, fetchedAt: Date.now() };
-  return flat;
-}
-
-async function fetchSingleEventLiveBookmakers(
-  eventId: number,
-  homeTeam: string,
-  awayTeam: string
-): Promise<Map<string, BookmakerOdd[]>> {
-  const cached = liveOddsEventCache.get(eventId);
-  if (cached && Date.now() - cached.fetchedAt < config.oddsCacheTtlMs) {
-    return cached.bookmakersByCanonical;
-  }
-
-  const map = new Map<string, BookmakerOdd[]>();
-  const nowIso = new Date().toISOString();
-
-  await Promise.all(
-    [0, 6].map(async (cid) => {
-      try {
-        const res = await fetch(
-          `https://www.oddsmath.com/api/v1/live-odds.json/?event_id=${eventId}&cat_id=${cid}&include_exchanges=1&language=en&country_code=GB`,
-          { headers: HEADERS, signal: AbortSignal.timeout(6000) }
-        );
-        if (!res.ok) return;
-        const payload = (await res.json()) as {
-          data?: Record<string, { active?: boolean; live?: Record<string, unknown> }>;
-        };
-        for (const [bmRawName, bmData] of Object.entries(payload.data ?? {})) {
-          const meta = LIVE_ODDS_BOOKMAKERS[bmRawName];
-          if (!meta || !bmData?.live) continue;
-          const live = bmData.live;
-          for (const [outcomeKey, rawVal] of Object.entries(live)) {
-            if (outcomeKey === 'uid' || outcomeKey === 'updated') continue;
-            const odd = round2(Number(rawVal));
-            if (!Number.isFinite(odd) || odd <= 1.01) continue;
-            const selMeta = mapOddsMathSelection(cid, outcomeKey, homeTeam, awayTeam);
-            if (!selMeta) continue;
-            const oppVal = selMeta.oppositeOutcomeKey ? Number(live[selMeta.oppositeOutcomeKey]) : 0;
-            const arr = map.get(selMeta.canonicalKey) ?? [];
-            if (!arr.some((b) => b.bookmakerKey === meta.key)) {
-              arr.push({
-                bookmakerKey: meta.key,
-                bookmakerName: meta.name,
-                isSharp: meta.isSharp,
-                odds: odd,
-                oppositeOdds: Number.isFinite(oppVal) && oppVal > 1.01 ? round2(oppVal) : undefined,
-                updatedAt: nowIso,
-              });
-            }
-            map.set(selMeta.canonicalKey, arr);
-          }
-        }
-      } catch {
-        // Tekil market hatasi akisi durdurmaz
-      }
-    })
-  );
-
-  if (liveOddsEventCache.size >= 80) {
-    const oldest = liveOddsEventCache.keys().next().value;
-    if (oldest !== undefined) liveOddsEventCache.delete(oldest);
-  }
-  liveOddsEventCache.set(eventId, { bookmakersByCanonical: map, fetchedAt: Date.now() });
-  return map;
-}
-
 /**
- * Mevcut Kambi + Pinnacle havuzuna OddsMath uzerinden SBOBET, Betfair Exchange,
- * Marathonbet, 1XBET, Betway ve Bwin oranlarini ekler.
+ * Mevcut Kambi + Pinnacle havuzuna OddsMath global beslemesindeki
+ * 1XBET, Marathonbet ve Betway oranlarini sifir ek bekleme ile ekler.
  */
-export async function mergeOddsMathBookmakersIntoEvents(
+export function mergeOddsMathFeedIntoEvents(
   events: EuropeLiveEvent[],
+  globalFeed: OddsMathGlobalResult | null,
   iddaaEvents?: Array<{ homeTeam: string; awayTeam: string }>
-): Promise<void> {
-  if (!config.europeLiveEnabled) return;
+): void {
+  if (!globalFeed || globalFeed.bookmakerEvents.length === 0) return;
 
-  const globalFeed = await fetchOddsMathGlobalFeed().catch(() => null);
   const MAX_DIFF_MS = 18 * 60 * 60 * 1000;
+  for (const omEv of globalFeed.bookmakerEvents) {
+    if (omEv.offersByCanonicalKey.size === 0) continue;
+    const omMs = Date.parse(omEv.kickoffAt);
+    const target = events.find(
+      (ev) =>
+        teamsMatch(ev.homeTeam, omEv.homeTeam) &&
+        teamsMatch(ev.awayTeam, omEv.awayTeam) &&
+        Math.abs(Date.parse(ev.kickoffAt) - omMs) <= MAX_DIFF_MS
+    );
 
-  if (globalFeed) {
-    for (const omEv of globalFeed.bookmakerEvents) {
-      const omMs = Date.parse(omEv.kickoffAt);
-      const target = events.find(
-        (ev) =>
-          teamsMatch(ev.homeTeam, omEv.homeTeam) &&
-          teamsMatch(ev.awayTeam, omEv.awayTeam) &&
-          Math.abs(Date.parse(ev.kickoffAt) - omMs) <= MAX_DIFF_MS
-      );
-
-      if (target) {
-        if (target.leagueCode === 'other' && omEv.leagueCode !== 'other') {
-          target.leagueCode = omEv.leagueCode;
-        }
-        for (const [key, omOffer] of omEv.offersByCanonicalKey.entries()) {
-          const existing = target.offersByCanonicalKey.get(key);
-          if (existing) {
-            for (const bm of omOffer.bookmakers) {
-              if (!existing.bookmakers.some((b) => b.bookmakerKey === bm.bookmakerKey)) {
-                existing.bookmakers.push(bm);
-              }
+    if (target) {
+      if (target.leagueCode === 'other' && omEv.leagueCode !== 'other') {
+        target.leagueCode = omEv.leagueCode;
+      }
+      for (const [key, omOffer] of omEv.offersByCanonicalKey.entries()) {
+        const existing = target.offersByCanonicalKey.get(key);
+        if (existing) {
+          for (const bm of omOffer.bookmakers) {
+            if (!existing.bookmakers.some((b) => b.bookmakerKey === bm.bookmakerKey)) {
+              existing.bookmakers.push(bm);
             }
-          } else {
-            target.offersByCanonicalKey.set(key, {
-              ...omOffer,
-              bookmakers: [...omOffer.bookmakers],
-            });
           }
-        }
-      } else {
-        // Iddaa'da olan bir macsa direkt ekle
-        const inIddaa =
-          !iddaaEvents ||
-          iddaaEvents.length === 0 ||
-          iddaaEvents.some(
-            (iEv) => teamsMatch(iEv.homeTeam, omEv.homeTeam) && teamsMatch(iEv.awayTeam, omEv.awayTeam)
-          );
-        if (inIddaa) {
-          events.push(omEv);
+        } else {
+          target.offersByCanonicalKey.set(key, {
+            ...omOffer,
+            bookmakers: [...omOffer.bookmakers],
+          });
         }
       }
-    }
-  }
-
-  // Bugun ve yarin Iddaa'da olan ama hala <3 burosu olan en yakin 16 maca Betfair+SBOBET+Marathonbet+1XBET+Betway ekle
-  if (iddaaEvents && iddaaEvents.length > 0) {
-    const upcomingIndex = await fetchOddsMathUpcomingIndex().catch(() => []);
-    if (upcomingIndex.length > 0) {
-      const candidates = events
-        .filter((ev) => {
-          const h2h = ev.offersByCanonicalKey.get('h2h::home');
-          if (h2h && h2h.bookmakers.length >= 3) return false;
-          return iddaaEvents.some(
-            (iEv) => teamsMatch(iEv.homeTeam, ev.homeTeam) && teamsMatch(iEv.awayTeam, ev.awayTeam)
-          );
-        })
-        .sort((a, b) => a.kickoffAt.localeCompare(b.kickoffAt))
-        .slice(0, 16);
-
-      const matchedPairs: Array<{ ev: EuropeLiveEvent; omId: number }> = [];
-      for (const ev of candidates) {
-        const hit = upcomingIndex.find(
-          (u) =>
-            teamsMatch(u.hometeam_name ?? '', ev.homeTeam) &&
-            teamsMatch(u.awayteam_name ?? '', ev.awayTeam)
+    } else {
+      const inIddaa =
+        !iddaaEvents ||
+        iddaaEvents.length === 0 ||
+        iddaaEvents.some(
+          (iEv) => teamsMatch(iEv.homeTeam, omEv.homeTeam) && teamsMatch(iEv.awayTeam, omEv.awayTeam)
         );
-        if (hit) matchedPairs.push({ ev, omId: hit.id });
-      }
-
-      for (let i = 0; i < matchedPairs.length; i += 4) {
-        const batch = matchedPairs.slice(i, i + 4);
-        await Promise.all(
-          batch.map(async ({ ev, omId }) => {
-            const bmMap = await fetchSingleEventLiveBookmakers(omId, ev.homeTeam, ev.awayTeam);
-            for (const [key, bms] of bmMap.entries()) {
-              const existing = ev.offersByCanonicalKey.get(key);
-              if (existing) {
-                for (const bm of bms) {
-                  if (!existing.bookmakers.some((b) => b.bookmakerKey === bm.bookmakerKey)) {
-                    existing.bookmakers.push(bm);
-                  }
-                }
-              }
-            }
-          })
-        );
+      if (inIddaa) {
+        events.push(omEv);
       }
     }
   }
